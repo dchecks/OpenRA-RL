@@ -1,4 +1,6 @@
+import json
 import logging
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -10,12 +12,19 @@ from openra_env.local.debug_hub import HUB_URL
 
 logger = logging.getLogger(__name__)
 
+DEBUG_LOG_DIR = Path.home() / ".openra-rl" / "debug-logs"
+
 
 class DebugTelemetry:
 
     def __init__(self, session_id: str, bot_name: str):
         self.session_id = session_id
         self.bot_name = bot_name
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M")
+        slug = re.sub(r"[^a-z0-9.]+", "-", bot_name.lower()).strip("-")
+        DEBUG_LOG_DIR.mkdir(parents=True, exist_ok=True)
+        self.log_path = DEBUG_LOG_DIR / f"{stamp}-{slug}-{session_id}.jsonl"
+        logger.info(f"{session_id}: Debug log {self.log_path}")
 
     @classmethod
     def hub_running(cls) -> bool:
@@ -36,6 +45,8 @@ class DebugTelemetry:
 
     def publish(self, entry: dict):
         event = {"session": self.session_id, "bot": self.bot_name, "time": datetime.now(timezone.utc).isoformat(), "entry": entry}
+        with self.log_path.open("a", encoding="utf-8") as log:
+            log.write(json.dumps(event) + "\n")
         try:
             httpx.post(f"{HUB_URL}/events", json=event, timeout=1)
         except httpx.HTTPError as error:

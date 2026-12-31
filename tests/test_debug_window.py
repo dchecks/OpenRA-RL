@@ -1,15 +1,19 @@
 """Tests for the bot debug window: the LLM bot's trace is streamed live to one window."""
 
 import asyncio
+import json
 from unittest.mock import patch
+
+from openra_env.agent import _trace_message
 
 from openra_env.bots.telemetry import DebugTelemetry, TelemetryTrace
 from openra_env.local.debug_hub import DebugHub
 
 
-def test_every_trace_entry_is_published_with_the_bot_identity():
+def test_every_trace_entry_is_published_with_the_bot_identity(tmp_path):
     # Requirement: each message the LLM agent records (reasoning, tool calls, results) reaches the debug window, tagged with its bot.
-    telemetry = DebugTelemetry("abc123", "LLM (test-model)")
+    with patch("openra_env.bots.telemetry.DEBUG_LOG_DIR", tmp_path):
+        telemetry = DebugTelemetry("abc123", "LLM (test-model)")
     trace = TelemetryTrace(telemetry)
     with patch("openra_env.bots.telemetry.httpx.post") as post:
         trace.append({"role": "assistant", "phase": "game", "turn": 3, "content": "Build power"})
@@ -48,3 +52,18 @@ def test_window_stays_open_after_the_game_when_close_with_game_is_unticked():
     assert hub.should_close() is True
     hub.close_with_game = False
     assert hub.should_close() is False
+
+
+def test_thinking_is_kept_in_the_trace_and_written_to_the_debug_log(tmp_path):
+    # Requirement: the model's thinking (Ollama's "reasoning" field) is recorded in full in the bot's debug log, not just shown.
+    reply = {"role": "assistant", "content": "", "reasoning": "Power first, then barracks.", "tool_calls": [{"function": {"name": "advance", "arguments": "{}"}}]}
+    with patch("openra_env.bots.telemetry.DEBUG_LOG_DIR", tmp_path):
+        telemetry = DebugTelemetry("abc123", "LLM (test-model)")
+    trace = TelemetryTrace(telemetry)
+    with patch("openra_env.bots.telemetry.httpx.post"):
+        _trace_message(trace, phase="game", turn=4, message=reply)
+
+    assert trace[0]["reasoning"] == "Power first, then barracks."
+    logged = [json.loads(line) for line in telemetry.log_path.read_text().splitlines()]
+    assert logged[0]["entry"]["reasoning"] == "Power first, then barracks."
+    assert telemetry.log_path.name.endswith("-llm-test-model-abc123.jsonl")

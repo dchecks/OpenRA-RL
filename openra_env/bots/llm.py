@@ -70,7 +70,7 @@ class LLMBot(LobbyBot):
         logger.info(f"{session_id}: LLMBot starting agent model={llm.get('model')!r} base_url={llm.get('base_url')!r} server={server_url}")
         DebugTelemetry.ensure_hub(os.getppid())
         telemetry = DebugTelemetry(session_id, self.lobby_name())
-        telemetry.status(f"Agent starting with model {llm.get('model')}")
+        telemetry.status(f"Agent starting with model {llm.get('model')}; full log at {telemetry.log_path}")
         config = load_config(cli_overrides={"llm": llm, "agent": {"server_url": server_url, "bench_upload": False}})
         await run_agent(config, verbose=True, trace=TelemetryTrace(telemetry))
         telemetry.status("Agent finished")
