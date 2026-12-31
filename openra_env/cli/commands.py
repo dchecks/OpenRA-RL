@@ -307,6 +307,40 @@ def cmd_mcp_server(server_url: Optional[str] = None, port: int = 8000) -> None:
     mcp_main(server_url=server_url or f"http://localhost:{port}")
 
 
+def cmd_attach(bot_type: str, session_id: str):
+    import asyncio
+    import logging
+    import socket
+
+    from openenv.core.env_server import create_app
+
+    from openra_env.bots import LOBBY_BOTS
+    from openra_env.local.background_app import start_background_app
+    from openra_env.models import OpenRAAction, OpenRAObservation
+    from openra_env.server.attached_environment import AttachedOpenRAEnvironment
+
+    logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(levelname)-5s - %(name)-10.10s - %(message)s - (%(filename)s:%(lineno)s)")
+    log = logging.getLogger("attach")
+
+    bot_class = LOBBY_BOTS.get(bot_type)
+    if bot_class is None:
+        log.error(f"{session_id}: Unknown lobby bot type={bot_type!r} known={sorted(LOBBY_BOTS)}")
+        sys.exit(1)
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    app = create_app(lambda: AttachedOpenRAEnvironment(session_id), OpenRAAction, OpenRAObservation, env_name="openra_env", max_concurrent_envs=1)
+    server = start_background_app(app, "127.0.0.1", port, "/health")
+    log.info(f"{session_id}: Attaching bot={bot_class.__name__} type={bot_type} via {server.base_url}")
+    try:
+        asyncio.run(bot_class().play(server.base_url))
+    finally:
+        server.close()
+    log.info(f"{session_id}: Bot finished bot={bot_class.__name__}")
+
+
 # ── Replay commands ──────────────────────────────────────────────────
 
 

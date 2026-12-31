@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import threading
-import time
-from dataclasses import dataclass
 from typing import Optional
 
 from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from openra_env.arena_ui import ArenaController, empty_arena_state, render_arena_page
+from openra_env.local.background_app import BackgroundApp, start_background_app
 
 
 def create_arena_app(controller: Optional[ArenaController] = None) -> FastAPI:
@@ -73,62 +71,11 @@ def create_arena_app(controller: Optional[ArenaController] = None) -> FastAPI:
     return app
 
 
-@dataclass
-class BackgroundArenaApp:
-    """Background uvicorn server handle for the local-only arena app."""
-
-    server: object
-    thread: threading.Thread
-    base_url: str
-
-    def close(self) -> None:
-        self.server.should_exit = True
-        self.thread.join(timeout=10)
-
-
 def start_background_arena_app(
     controller: ArenaController,
     host: str = "127.0.0.1",
     port: int = 8090,
     startup_timeout: float = 15.0,
-) -> BackgroundArenaApp:
+) -> BackgroundApp:
     """Start the local-only arena app in a background thread."""
-    import urllib.error
-    import urllib.request
-
-    import uvicorn
-
-    app = create_arena_app(controller)
-    config = uvicorn.Config(
-        app,
-        host=host,
-        port=port,
-        log_level="warning",
-        ws_ping_interval=None,
-        ws_ping_timeout=None,
-    )
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-
-    base_url = f"http://{host}:{port}"
-    start = time.time()
-    last_error: Exception | None = None
-    while time.time() - start < startup_timeout:
-        if getattr(server, "started", False):
-            return BackgroundArenaApp(server=server, thread=thread, base_url=base_url)
-        try:
-            req = urllib.request.urlopen(f"{base_url}/arena/state", timeout=1)
-            if req.status == 200:
-                return BackgroundArenaApp(server=server, thread=thread, base_url=base_url)
-        except (urllib.error.URLError, OSError) as exc:
-            last_error = exc
-        if not thread.is_alive():
-            break
-        time.sleep(0.1)
-
-    server.should_exit = True
-    thread.join(timeout=5)
-    if last_error is not None:
-        raise OSError(f"Local arena app did not become ready on port {port}") from last_error
-    raise OSError(f"Local arena app did not become ready on port {port}")
+    return start_background_app(create_arena_app(controller), host, port, "/arena/state", startup_timeout)

@@ -60,6 +60,11 @@ def main() -> None:
     mcp_parser.add_argument("--server-url", help="Game server URL")
     mcp_parser.add_argument("--port", type=int, default=8000, help="Game server port (default: 8000)")
 
+    # ── attach ─────────────────────────────────────────────────────
+    attach_parser = subparsers.add_parser("attach", help="Play a lobby bot in a game started from the OpenRA skirmish lobby")
+    attach_parser.add_argument("bot_type", help="Bot type from the lobby (e.g. rl-agent, scripted-agent)")
+    attach_parser.add_argument("--session", required=True, help="Bridge session id of the bot's player")
+
     # ── replay ─────────────────────────────────────────────────────
     replay_parser = subparsers.add_parser("replay", help="Manage and watch game replays")
     replay_sub = replay_parser.add_subparsers(dest="replay_command")
@@ -215,6 +220,8 @@ def main() -> None:
             server_url=args.server_url,
             port=args.port,
         )
+    elif args.command == "attach":
+        commands.cmd_attach(bot_type=args.bot_type, session_id=args.session)
     elif args.command == "arena":
         if args.arena_command == "compare":
             commands.cmd_arena_compare(

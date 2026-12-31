@@ -3022,8 +3022,7 @@ class OpenRAEnvironment(MCPEnvironment):
         if self._multi_session:
             self._bridge.destroy_session()
         else:
-            self._bridge.close()
-            self._process.kill()
+            self._stop_game()
 
         # Initialize new episode state
         ep_id = episode_id or str(uuid.uuid4())
@@ -3102,24 +3101,11 @@ class OpenRAEnvironment(MCPEnvironment):
             # Use 120s timeout (240 retries * 0.5s) for safety margin.
             ready = self._bridge.wait_for_ready(max_retries=240, retry_interval=0.5)
         else:
-            # Single-session mode: launch a new OpenRA process.
-            # Serialized via semaphore to prevent CPU starvation from JIT.
-            logger.info(f"Launching OpenRA: map={self._config.map_name}, mod={self._config.mod}")
-            with self._launch_semaphore:
-                self._process.launch()
-                logger.info(f"OpenRA process launched (PID={self._process.pid})")
-
-                # Wait for gRPC server to be ready (still under semaphore so the
-                # next launch doesn't start until this game's gRPC is responsive)
-                logger.info("Waiting for gRPC bridge to become ready...")
-                ready = self._bridge.wait_for_ready(max_retries=120, retry_interval=2.0)
+            ready = self._start_game()
 
         if not ready:
             if self._multi_session:
                 logger.error("Session failed to become ready")
-            else:
-                alive = self._process.is_alive()
-                logger.error(f"Bridge failed to start. Process alive={alive}")
             raise RuntimeError("OpenRA gRPC bridge failed to start")
 
         # Get faction info from GameState (unary RPC — game stays paused).
@@ -3151,6 +3137,27 @@ class OpenRAEnvironment(MCPEnvironment):
         reward, reward_vec = self._reward_fn.compute_all(self._last_obs)
 
         return self._build_observation(self._last_obs, reward, reward_vec)
+
+    def _start_game(self) -> bool:
+        # Single-session mode: launch a new OpenRA process.
+        # Serialized via semaphore to prevent CPU starvation from JIT.
+        logger.info(f"Launching OpenRA: map={self._config.map_name}, mod={self._config.mod}")
+        with self._launch_semaphore:
+            self._process.launch()
+            logger.info(f"OpenRA process launched (PID={self._process.pid})")
+
+            # Wait for gRPC server to be ready (still under semaphore so the
+            # next launch doesn't start until this game's gRPC is responsive)
+            logger.info("Waiting for gRPC bridge to become ready...")
+            ready = self._bridge.wait_for_ready(max_retries=120, retry_interval=2.0)
+        if not ready:
+            logger.error(f"Bridge failed to start. Process alive={self._process.is_alive()}")
+        return ready
+
+    def _stop_game(self):
+        self._bridge.close()
+        if self._process is not None:
+            self._process.kill()
 
     def _step_impl(
         self,
@@ -3211,11 +3218,9 @@ class OpenRAEnvironment(MCPEnvironment):
             # Don't close bridge — shared channel is managed by the caller
         else:
             try:
-                self._bridge.close()
+                self._stop_game()
             except Exception:
                 pass
-            if self._process is not None:
-                self._process.kill()
             # Return port to the pool so it can be reused by new sessions
             pool_ref = getattr(self, "_port_pool_ref", None)
             if pool_ref is not None:
