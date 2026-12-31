@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from openra_env.bots import LOBBY_BOTS, lobby_bot_classes, lobby_rules_yaml
+from openra_env.bots import LOBBY_BOTS, lobby_bot_classes, lobby_fluent, lobby_rules_yaml
 from openra_env.bots.base import LobbyBot, ObservationBot
 from openra_env.bots.llm import LLMBot
 from openra_env.bots.scripted import ScriptedBot
@@ -40,14 +40,22 @@ def test_abstract_bases_without_a_lobby_type_are_found_but_not_registered():
     assert ObservationBot not in LOBBY_BOTS.values()
 
 
-def test_generated_lobby_rules_list_every_registered_bot_under_its_own_name():
-    # Requirement: the game's skirmish AI list is generated from the registry, one entry per bot with its own name.
-    with patch.object(LLMBot, "saved_llm", return_value={"model": "test-model"}):
-        rules = lobby_rules_yaml()
+def test_generated_lobby_rules_list_every_registered_bot_by_its_name_key():
+    # Requirement: the game's skirmish AI list is generated from the registry, one entry per bot, named through a fluent key.
+    rules = lobby_rules_yaml()
 
     assert rules.startswith("Player:\n")
-    assert "\tExternalBotBridge@rl-agent:\n\t\tName: LLM (test-model)\n\t\tType: rl-agent\n" in rules
-    assert "\tExternalBotBridge@scripted-agent:\n\t\tName: Scripted (Infantry Push)\n\t\tType: scripted-agent\n" in rules
+    assert "\tExternalBotBridge@rl-agent:\n\t\tName: bot-lobby-rl-agent.name\n\t\tType: rl-agent\n" in rules
+    assert "\tExternalBotBridge@scripted-agent:\n\t\tName: bot-lobby-scripted-agent.name\n\t\tType: scripted-agent\n" in rules
+
+
+def test_generated_fluent_gives_each_bot_its_own_name():
+    # Requirement: the lobby slot and in-game player show the bot's own name, not the generic "AI Player".
+    with patch.object(LLMBot, "saved_llm", return_value={"model": "test-model"}):
+        fluent = lobby_fluent()
+
+    assert "bot-lobby-rl-agent =\n    .name = LLM (test-model)\n" in fluent
+    assert "bot-lobby-scripted-agent =\n    .name = Scripted (Infantry Push)\n" in fluent
 
 
 @pytest.mark.asyncio

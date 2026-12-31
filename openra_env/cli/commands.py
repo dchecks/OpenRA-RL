@@ -308,12 +308,13 @@ def cmd_mcp_server(server_url: Optional[str] = None, port: int = 8000) -> None:
 
 
 def cmd_sync_bots(engine_dir: str):
-    from openra_env.bots import LOBBY_BOTS, lobby_rules_yaml
+    from openra_env.bots import LOBBY_BOTS, lobby_fluent, lobby_rules_yaml
 
-    path = Path(engine_dir) / "mods" / "ra" / "rules" / "lobby-bots.yaml"
-    path.write_text(lobby_rules_yaml(), encoding="utf-8")
+    mod_dir = Path(engine_dir) / "mods" / "ra"
+    (mod_dir / "rules" / "lobby-bots.yaml").write_text(lobby_rules_yaml(), encoding="utf-8")
+    (mod_dir / "fluent" / "lobby-bots.ftl").write_text(lobby_fluent(), encoding="utf-8")
     names = ", ".join(f"{bot_type}={bot_class.lobby_name()!r}" for bot_type, bot_class in sorted(LOBBY_BOTS.items()))
-    info(f"Wrote {len(LOBBY_BOTS)} lobby bot(s) to {path}: {names}")
+    info(f"Wrote {len(LOBBY_BOTS)} lobby bot(s) to {mod_dir}: {names}")
 
 
 def cmd_attach(bot_type: str, session_id: str):

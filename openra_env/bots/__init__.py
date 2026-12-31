@@ -23,9 +23,14 @@ def lobby_rules_yaml() -> str:
     for bot_type, bot_class in sorted(LOBBY_BOTS.items()):
         lines += [
             f"\tExternalBotBridge@{bot_type}:",
-            f"\t\tName: {bot_class.lobby_name()}",
+            f"\t\tName: bot-lobby-{bot_type}.name",
             f"\t\tType: {bot_type}",
             "\t\tPort: 9999",
             "\t\tObservationInterval: 9999",
         ]
     return "\n".join(lines) + "\n"
+
+
+def lobby_fluent() -> str:
+    entries = [f"bot-lobby-{bot_type} =\n    .name = {bot_class.lobby_name()}\n" for bot_type, bot_class in sorted(LOBBY_BOTS.items())]
+    return "\n".join(entries)
