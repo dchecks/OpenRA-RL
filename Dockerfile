@@ -1,7 +1,7 @@
 # ==============================================================================
-# Stage 1: Build OpenRA from source (C#/.NET 8.0)
+# Stage 1: Build OpenRA from source (C#/.NET 6.0, release-20250330 + RL bridge)
 # ==============================================================================
-FROM mcr.microsoft.com/dotnet/sdk:8.0-bookworm-slim AS openra-build
+FROM mcr.microsoft.com/dotnet/sdk:6.0-bookworm-slim AS openra-build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     make \
@@ -13,10 +13,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Clone OpenRA source from GitHub. The generated RL bridge stubs now live
-# upstream, so GH200 can stay on the remote bleed branch and use SKIP_PROTOC.
-ARG OPENRA_REPO=https://github.com/yxc20089/OpenRA.git
-ARG OPENRA_BRANCH=bleed
+# Clone the RL engine fork (OpenRA release-20250330 + RL bridge). The generated
+# RL bridge stubs are checked in, so the build can use SKIP_PROTOC.
+ARG OPENRA_REPO=https://github.com/dchecks/OpenRA.git
+ARG OPENRA_BRANCH=main
 ARG OPENRA_CACHE_BUST=0
 RUN echo "OpenRA cache bust: $OPENRA_CACHE_BUST" && \
     git clone --depth=1 --branch "$OPENRA_BRANCH" "$OPENRA_REPO" /src/openra
@@ -28,7 +28,7 @@ RUN find . -name '*.sh' -exec sed -i 's/\r$//' {} + && \
 
 # Build with system libraries (unix-generic avoids bundled native binaries).
 # GH200 uses linux_arm64, where Grpc.Tools' bundled protoc currently crashes.
-# Use the checked-in generated RL bridge stubs from the upstream OpenRA repo.
+# Use the checked-in generated RL bridge stubs from the engine fork.
 ENV SKIP_PROTOC=true
 RUN make TARGETPLATFORM=unix-generic CONFIGURATION=Release
 
@@ -41,7 +41,7 @@ RUN test -f bin/OpenRA.dll && \
 # ==============================================================================
 # Stage 2: Install Python dependencies
 # ==============================================================================
-FROM python:3.11-slim-bookworm AS python-build
+FROM python:3.14-slim-bookworm AS python-build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -59,9 +59,9 @@ RUN pip install --upgrade pip && \
 # ==============================================================================
 # Stage 3: Runtime image
 # ==============================================================================
-FROM mcr.microsoft.com/dotnet/aspnet:8.0-bookworm-slim AS dotnet-runtime
+FROM mcr.microsoft.com/dotnet/aspnet:6.0-bookworm-slim AS dotnet-runtime
 
-FROM python:3.11-slim-bookworm
+FROM python:3.14-slim-bookworm
 
 LABEL maintainer="OpenRA-RL"
 LABEL description="OpenRA RL Environment - headless game engine with gRPC bridge + OpenEnv API"
@@ -88,7 +88,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy Python packages from builder
-COPY --from=python-build /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+COPY --from=python-build /usr/local/lib/python3.14/site-packages /usr/local/lib/python3.14/site-packages
 COPY --from=python-build /usr/local/bin /usr/local/bin
 
 # Copy built OpenRA (bin, mods, glsl shaders, and global mix database for content resolution)

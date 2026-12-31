@@ -8,7 +8,7 @@
 #   docker build -f Dockerfile.agent -t openra-rl-agent .
 #   docker run -e OPENROUTER_API_KEY=sk-or-... openra-rl-agent
 # ==============================================================================
-FROM python:3.11-slim-bookworm
+FROM python:3.14-slim-bookworm
 
 LABEL description="OpenRA-RL Agent - LLM/MCP bot that plays Red Alert"
 
