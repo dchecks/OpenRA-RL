@@ -33,6 +33,7 @@ EOF
 cat > "$APP/Contents/MacOS/launch" <<EOF
 #!/bin/sh
 cd "$REPO/OpenRA"
+"$REPO/.venv/bin/openra-rl" sync-bots --engine-dir "$REPO/OpenRA"
 exec "$DOTNET" "$REPO/OpenRA/bin/OpenRA.dll" Engine.EngineDir="$REPO/OpenRA" Engine.LaunchPath="$APP/Contents/MacOS/launch" Game.Mod=ra
 EOF
 chmod +x "$APP/Contents/MacOS/launch"

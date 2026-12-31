@@ -65,6 +65,10 @@ def main() -> None:
     attach_parser.add_argument("bot_type", help="Bot type from the lobby (e.g. rl-agent, scripted-agent)")
     attach_parser.add_argument("--session", required=True, help="Bridge session id of the bot's player")
 
+    # ── sync-bots ──────────────────────────────────────────────────
+    sync_parser = subparsers.add_parser("sync-bots", help="Write the registered lobby bots into the engine's skirmish AI list")
+    sync_parser.add_argument("--engine-dir", required=True, help="OpenRA engine directory (the OpenRA/ submodule)")
+
     # ── replay ─────────────────────────────────────────────────────
     replay_parser = subparsers.add_parser("replay", help="Manage and watch game replays")
     replay_sub = replay_parser.add_subparsers(dest="replay_command")
@@ -220,6 +224,8 @@ def main() -> None:
             server_url=args.server_url,
             port=args.port,
         )
+    elif args.command == "sync-bots":
+        commands.cmd_sync_bots(engine_dir=args.engine_dir)
     elif args.command == "attach":
         commands.cmd_attach(bot_type=args.bot_type, session_id=args.session)
     elif args.command == "arena":

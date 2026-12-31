@@ -1,7 +1,31 @@
-from openra_env.bots.llm import LLMBot
-from openra_env.bots.scripted import ScriptedBot
+import importlib
+import pkgutil
 
-LOBBY_BOTS = {
-    "rl-agent": LLMBot,
-    "scripted-agent": ScriptedBot,
-}
+from openra_env.bots.base import LobbyBot
+
+for module_info in pkgutil.iter_modules(__path__):
+    importlib.import_module(f"{__name__}.{module_info.name}")
+
+
+def lobby_bot_classes(base: type) -> list[type]:
+    found = []
+    for subclass in base.__subclasses__():
+        found.append(subclass)
+        found.extend(lobby_bot_classes(subclass))
+    return found
+
+
+LOBBY_BOTS = {bot_class.lobby_type: bot_class for bot_class in lobby_bot_classes(LobbyBot) if bot_class.lobby_type}
+
+
+def lobby_rules_yaml() -> str:
+    lines = ["Player:"]
+    for bot_type, bot_class in sorted(LOBBY_BOTS.items()):
+        lines += [
+            f"\tExternalBotBridge@{bot_type}:",
+            f"\t\tName: {bot_class.lobby_name()}",
+            f"\t\tType: {bot_type}",
+            "\t\tPort: 9999",
+            "\t\tObservationInterval: 9999",
+        ]
+    return "\n".join(lines) + "\n"

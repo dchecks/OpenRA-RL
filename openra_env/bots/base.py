@@ -8,6 +8,12 @@ logger = logging.getLogger(__name__)
 
 
 class LobbyBot(ABC):
+    lobby_type = ""
+
+    @classmethod
+    @abstractmethod
+    def lobby_name(cls) -> str:
+        ...
 
     @abstractmethod
     async def play(self, server_url: str):

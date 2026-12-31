@@ -29,6 +29,12 @@ class ScriptedBot(ObservationBot):
         sustain      - Continuous production, repair, sell damaged buildings
     """
 
+    lobby_type = "scripted-agent"
+
+    @classmethod
+    def lobby_name(cls) -> str:
+        return "Scripted (Infantry Push)"
+
     # Build order uses both faction names — bot picks whichever is available
     BARRACKS_TYPES = {"tent", "barr"}  # Allied / Soviet
     WAR_FACTORY_TYPES = {"weap"}

@@ -307,6 +307,15 @@ def cmd_mcp_server(server_url: Optional[str] = None, port: int = 8000) -> None:
     mcp_main(server_url=server_url or f"http://localhost:{port}")
 
 
+def cmd_sync_bots(engine_dir: str):
+    from openra_env.bots import LOBBY_BOTS, lobby_rules_yaml
+
+    path = Path(engine_dir) / "mods" / "ra" / "rules" / "lobby-bots.yaml"
+    path.write_text(lobby_rules_yaml(), encoding="utf-8")
+    names = ", ".join(f"{bot_type}={bot_class.lobby_name()!r}" for bot_type, bot_class in sorted(LOBBY_BOTS.items()))
+    info(f"Wrote {len(LOBBY_BOTS)} lobby bot(s) to {path}: {names}")
+
+
 def cmd_attach(bot_type: str, session_id: str):
     import asyncio
     import logging

@@ -4,14 +4,18 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from openra_env.bots import LOBBY_BOTS
-from openra_env.bots.base import ObservationBot
+from openra_env.bots import LOBBY_BOTS, lobby_bot_classes, lobby_rules_yaml
+from openra_env.bots.base import LobbyBot, ObservationBot
 from openra_env.bots.llm import LLMBot
 from openra_env.bots.scripted import ScriptedBot
 from openra_env.models import OpenRAAction
 
 
 class CountingBot(ObservationBot):
+
+    @classmethod
+    def lobby_name(cls) -> str:
+        return "Counting"
 
     def __init__(self):
         self.decisions = 0
@@ -25,9 +29,25 @@ def _result(done):
     return MagicMock(done=done, observation=MagicMock(tick=0, result="win" if done else ""))
 
 
-def test_lobby_bot_types_match_the_engine_bot_types():
-    # Requirement: each lobby dropdown entry (rl-bot.yaml Type) maps to a Python bot.
+def test_bots_register_themselves_by_their_lobby_type():
+    # Requirement: a bot is registered in one place, its own class; the registry is built from LobbyBot subclasses.
     assert LOBBY_BOTS == {"rl-agent": LLMBot, "scripted-agent": ScriptedBot}
+
+
+def test_abstract_bases_without_a_lobby_type_are_found_but_not_registered():
+    # Requirement: only classes that declare a lobby_type become lobby entries.
+    assert ObservationBot in lobby_bot_classes(LobbyBot)
+    assert ObservationBot not in LOBBY_BOTS.values()
+
+
+def test_generated_lobby_rules_list_every_registered_bot_under_its_own_name():
+    # Requirement: the game's skirmish AI list is generated from the registry, one entry per bot with its own name.
+    with patch.object(LLMBot, "saved_llm", return_value={"model": "test-model"}):
+        rules = lobby_rules_yaml()
+
+    assert rules.startswith("Player:\n")
+    assert "\tExternalBotBridge@rl-agent:\n\t\tName: LLM (test-model)\n\t\tType: rl-agent\n" in rules
+    assert "\tExternalBotBridge@scripted-agent:\n\t\tName: Scripted (Infantry Push)\n\t\tType: scripted-agent\n" in rules
 
 
 @pytest.mark.asyncio
