@@ -33,7 +33,7 @@ class ScriptedBot(ObservationBot):
 
     @classmethod
     def lobby_name(cls) -> str:
-        return "Scripted (Infantry Push)"
+        return "Infantry Push"
 
     # Build order uses both faction names — bot picks whichever is available
     BARRACKS_TYPES = {"tent", "barr"}  # Allied / Soviet

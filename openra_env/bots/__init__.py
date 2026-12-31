@@ -25,6 +25,7 @@ def lobby_rules_yaml() -> str:
             f"\tExternalBotBridge@{bot_type}:",
             f"\t\tName: bot-lobby-{bot_type}.name",
             f"\t\tType: {bot_type}",
+            f"\t\tCategory: {bot_class.lobby_category}",
             "\t\tPort: 9999",
             "\t\tObservationInterval: 9999",
         ]

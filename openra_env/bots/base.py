@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 
 class LobbyBot(ABC):
     lobby_type = ""
+    lobby_category = ""
 
     @classmethod
     @abstractmethod
@@ -21,6 +22,7 @@ class LobbyBot(ABC):
 
 
 class ObservationBot(LobbyBot):
+    lobby_category = "Custom"
 
     @abstractmethod
     def decide(self, obs: OpenRAObservation) -> OpenRAAction:

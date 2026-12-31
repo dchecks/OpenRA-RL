@@ -155,16 +155,16 @@ Play against bots from OpenRA's own skirmish lobby. This needs the local build (
 
 Open the app, go to Skirmish and pick a bot from a slot's AI dropdown. Each launch runs `openra-rl sync-bots`, which writes every registered bot into the game's AI list (`OpenRA/mods/ra/rules/lobby-bots.yaml`, not tracked by git). The bots that ship here:
 
-| Lobby name | Class |
-|------------|-------|
-| LLM (*model*) | `LLMBot` (`openra_env/bots/llm.py`), using the model saved by `openra-rl config` |
-| Scripted (Infantry Push) | `ScriptedBot` (`openra_env/bots/scripted.py`), no LLM |
+| Lobby name | Heading | Class |
+|------------|---------|-------|
+| Infantry Push | Custom | `ScriptedBot` (`openra_env/bots/scripted.py`), no LLM |
+| LLM (*model*) | LLM | `LLMBot` (`openra_env/bots/llm.py`), using the model saved by `openra-rl config` |
 
 When the game starts it pauses, the engine runs `.venv/bin/openra-rl attach <type> --session <id>`, and play begins once the bot connects. Lobby games run at normal speed, stay open on the end screen, and stop the bot when you leave the game. Bot output is written to `~/Library/Application Support/OpenRA/Logs/rl-agent.log`. Lobby games never upload to the leaderboard.
 
 ### Adding a bot
 
-A bot is registered in one place, its own class. Add a module under `openra_env/bots/` with a class that sets `lobby_type` and `lobby_name`; a bot without an LLM subclasses `ObservationBot` and implements `decide(obs) -> OpenRAAction`, called once per game tick with the latest observation:
+A bot is registered in one place, its own class. Add a module under `openra_env/bots/` with a class that sets `lobby_type` and `lobby_name`; a bot without an LLM subclasses `ObservationBot` (listed under the Custom heading) and implements `decide(obs) -> OpenRAAction`, called once per game tick with the latest observation:
 
 ```python
 from openra_env.bots.base import ObservationBot

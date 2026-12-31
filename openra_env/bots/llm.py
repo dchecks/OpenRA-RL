@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 class LLMBot(LobbyBot):
     lobby_type = "rl-agent"
+    lobby_category = "LLM"
 
     @classmethod
     def saved_llm(cls) -> dict:
