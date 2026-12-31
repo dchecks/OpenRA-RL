@@ -65,6 +65,10 @@ def main() -> None:
     attach_parser.add_argument("bot_type", help="Bot type from the lobby (e.g. rl-agent, scripted-agent)")
     attach_parser.add_argument("--session", required=True, help="Bridge session id of the bot's player")
 
+    # ── debug-window ───────────────────────────────────────────────
+    debug_parser = subparsers.add_parser("debug-window", help="Native window showing live state and reasoning of the game's LLM bots")
+    debug_parser.add_argument("--game-pid", type=int, required=True, help="OpenRA process id; the window closes when it exits")
+
     # ── warm ───────────────────────────────────────────────────────
     warm_parser = subparsers.add_parser("warm", help="Warm up a lobby bot (e.g. load its model) when it is placed in a lobby slot")
     warm_parser.add_argument("bot_type", help="Bot type from the lobby (e.g. rl-agent, scripted-agent)")
@@ -228,6 +232,8 @@ def main() -> None:
             server_url=args.server_url,
             port=args.port,
         )
+    elif args.command == "debug-window":
+        commands.cmd_debug_window(game_pid=args.game_pid)
     elif args.command == "warm":
         commands.cmd_warm(bot_type=args.bot_type)
     elif args.command == "sync-bots":

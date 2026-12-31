@@ -324,6 +324,13 @@ def configure_bot_logging():
     logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(levelname)-5s - %(name)-10.10s - %(message)s - (%(filename)s:%(lineno)s)")
 
 
+def cmd_debug_window(game_pid: int):
+    from openra_env.local.debug_hub import run_debug_window
+
+    configure_bot_logging()
+    run_debug_window(game_pid)
+
+
 def cmd_warm(bot_type: str):
     import logging
 
@@ -378,7 +385,7 @@ def cmd_attach(bot_type: str, session_id: str):
     server = start_background_app(app, "127.0.0.1", port, "/health")
     log.info(f"{session_id}: Attaching bot={bot_class.__name__} type={bot_type} via {server.base_url}")
     try:
-        asyncio.run(bot_class().play(server.base_url))
+        asyncio.run(bot_class().play(server.base_url, session_id))
     finally:
         server.close()
     log.info(f"{session_id}: Bot finished bot={bot_class.__name__}")

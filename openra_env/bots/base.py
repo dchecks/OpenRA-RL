@@ -21,7 +21,7 @@ class LobbyBot(ABC):
         logger.info(f"{cls.__name__}: Nothing to warm up")
 
     @abstractmethod
-    async def play(self, server_url: str):
+    async def play(self, server_url: str, session_id: str):
         ...
 
 
@@ -32,8 +32,8 @@ class ObservationBot(LobbyBot):
     def decide(self, obs: OpenRAObservation) -> OpenRAAction:
         ...
 
-    async def play(self, server_url: str):
-        name = type(self).__name__
+    async def play(self, server_url: str, session_id: str):
+        name = f"{session_id}: {type(self).__name__}"
         logger.info(f"{name}: Connecting to {server_url}")
         async with OpenRAEnv(base_url=server_url, message_timeout_s=300.0) as env:
             result = await env.reset()

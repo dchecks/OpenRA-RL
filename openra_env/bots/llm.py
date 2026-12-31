@@ -1,4 +1,5 @@
 import logging
+import os
 import subprocess
 import time
 
@@ -6,6 +7,7 @@ import httpx
 
 from openra_env.agent import run_agent
 from openra_env.bots.base import LobbyBot
+from openra_env.bots.telemetry import DebugTelemetry, TelemetryTrace
 from openra_env.cli.wizard import load_saved_config
 from openra_env.config import load_config
 
@@ -63,9 +65,13 @@ class LLMBot(LobbyBot):
             return
         logger.info(f"LLMBot: Model loaded model={llm['model']!r} {elapsed:.1f}s")
 
-    async def play(self, server_url: str):
+    async def play(self, server_url: str, session_id: str):
         llm = self.saved_llm()
-        logger.info(f"LLMBot: Starting agent model={llm.get('model')!r} base_url={llm.get('base_url')!r} server={server_url}")
+        logger.info(f"{session_id}: LLMBot starting agent model={llm.get('model')!r} base_url={llm.get('base_url')!r} server={server_url}")
+        DebugTelemetry.ensure_hub(os.getppid())
+        telemetry = DebugTelemetry(session_id, self.lobby_name())
+        telemetry.status(f"Agent starting with model {llm.get('model')}")
         config = load_config(cli_overrides={"llm": llm, "agent": {"server_url": server_url, "bench_upload": False}})
-        await run_agent(config, verbose=True)
-        logger.info("LLMBot: Agent finished")
+        await run_agent(config, verbose=True, trace=TelemetryTrace(telemetry))
+        telemetry.status("Agent finished")
+        logger.info(f"{session_id}: LLMBot agent finished")

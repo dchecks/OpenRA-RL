@@ -71,7 +71,7 @@ async def test_observation_bot_steps_with_its_decisions_until_done():
     bot = CountingBot()
 
     with patch("openra_env.bots.base.OpenRAEnv", return_value=client):
-        await bot.play("http://127.0.0.1:1")
+        await bot.play("http://127.0.0.1:1", "test-session")
 
     env.reset.assert_awaited_once()
     assert env.step.await_count == 3

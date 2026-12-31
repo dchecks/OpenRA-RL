@@ -447,6 +447,8 @@ def _trace_message(trace: list[dict[str, Any]], *, phase: str, turn: int, messag
     }
     if "content" in message and message.get("content") is not None:
         entry["content"] = message.get("content")
+    if message.get("reasoning"):
+        entry["reasoning"] = message.get("reasoning")
     if "tool_call_id" in message:
         entry["tool_call_id"] = message.get("tool_call_id")
     if "tool_calls" in message:
@@ -699,7 +701,7 @@ def compress_history(messages: list[dict], keep_last: int = 40,
     ]
 
 
-async def run_agent(config, verbose: bool = False):
+async def run_agent(config, verbose: bool = False, trace: list | None = None):
     """Connect to OpenRA-RL and play a game using an LLM agent."""
     url = config.agent.server_url
     llm_config = config.llm
@@ -746,7 +748,7 @@ async def run_agent(config, verbose: bool = False):
 
         # Initialize conversation
         system_prompt = load_system_prompt(config)
-        trace_messages: list[dict[str, Any]] = []
+        trace_messages: list[dict[str, Any]] = trace if trace is not None else []
         match_map_name = ""
 
         # ─── Cross-Episode Memory (ERL) ─────────────────────────────
