@@ -2,7 +2,7 @@
 set -e
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-APP="/Applications/OpenRA - Red Alert (LLM).app"
+APP="/Applications/OpenRA-RL.app"
 DOTNET="$HOME/.dotnet/dotnet"
 ICONSET="$(mktemp -d)/ra.iconset"
 
@@ -15,9 +15,9 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>OpenRA - Red Alert (LLM)</string>
+	<string>OpenRA-RL</string>
 	<key>CFBundleIdentifier</key>
-	<string>net.openra.mod.ra.llm</string>
+	<string>net.openra.rl</string>
 	<key>CFBundleExecutable</key>
 	<string>launch</string>
 	<key>CFBundleIconFile</key>

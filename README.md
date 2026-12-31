@@ -150,7 +150,7 @@ CLI flags override config file values. See `python examples/llm_agent.py --help`
 Play against bots from OpenRA's own skirmish lobby. This needs the local build (Local Development steps 1-6) with the Python package installed in `.venv` at the repo root. On macOS, install a double-click app for this checkout:
 
 ```bash
-./scripts/install-mac-app.sh   # installs "/Applications/OpenRA - Red Alert (LLM).app"
+./scripts/install-mac-app.sh   # installs "/Applications/OpenRA-RL.app"
 ```
 
 Open the app, go to Skirmish and pick a bot from a slot's AI dropdown:
