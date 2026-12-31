@@ -145,6 +145,42 @@ python examples/llm_agent.py \
 
 CLI flags override config file values. See `python examples/llm_agent.py --help` for all options.
 
+## Lobby Bots
+
+Play against bots from OpenRA's own skirmish lobby. This needs the local build (Local Development steps 1-6) with the Python package installed in `.venv` at the repo root. On macOS, install a double-click app for this checkout:
+
+```bash
+./scripts/install-mac-app.sh   # installs "/Applications/OpenRA - Red Alert (LLM).app"
+```
+
+Open the app, go to Skirmish and pick a bot from a slot's AI dropdown:
+
+| Lobby name | Type | Plays with |
+|------------|------|------------|
+| LLM Agent | `rl-agent` | The LLM agent, using the model saved by `openra-rl config` |
+| Scripted Bot | `scripted-agent` | `ScriptedBot` (`openra_env/bots/scripted.py`), no LLM |
+
+When the game starts it pauses, the engine runs `.venv/bin/openra-rl attach <type> --session <id>`, and play begins once the bot connects. Lobby games run at normal speed, stay open on the end screen, and stop the bot when you leave the game. Bot output is written to `~/Library/Application Support/OpenRA/Logs/rl-agent.log`. Lobby games never upload to the leaderboard.
+
+### Adding a bot without an LLM
+
+1. Subclass `ObservationBot` (`openra_env/bots/base.py`) and implement `decide(obs) -> OpenRAAction`; it is called once per game tick with the latest observation.
+2. Register it in `LOBBY_BOTS` (`openra_env/bots/__init__.py`) under a new type, e.g. `"my-bot": MyBot`.
+3. Add the lobby entry to `OpenRA/mods/ra/rules/rl-bot.yaml`:
+   ```yaml
+   	ExternalBotBridge@MYBOT:
+   		Name: bot-my-bot.name
+   		Type: my-bot
+   		Port: 9999
+   		ObservationInterval: 9999
+   ```
+   and its name to `OpenRA/mods/ra/fluent/rules.ftl`:
+   ```
+   bot-my-bot =
+       .name = My Bot
+   ```
+4. Rebuild with `make` in `OpenRA/`.
+
 ## Configuration
 
 OpenRA-RL uses a unified YAML config system. Settings are resolved with this precedence:
@@ -337,20 +373,19 @@ source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 ```
 
-### 3. Install .NET 8 SDK
+### 3. Install .NET 6 SDK
 
-**macOS (Apple Silicon):**
+The engine is OpenRA `release-20250330` with the RL bridge, which targets .NET 6.
+
+**macOS / Linux** (Microsoft's install script, into `~/.dotnet`):
 ```bash
-brew install dotnet@8
-echo 'export PATH="/opt/homebrew/opt/dotnet@8/bin:$PATH"' >> ~/.profile
-source ~/.profile
+curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 6.0
+export PATH="$HOME/.dotnet:$PATH"
 ```
-
-**macOS (Intel):** same, but replace `/opt/homebrew` with `/usr/local`.
 
 **Ubuntu/Debian:**
 ```bash
-sudo apt install dotnet-sdk-8.0
+sudo apt install dotnet-sdk-6.0
 ```
 
 **Other Linux:** see https://learn.microsoft.com/dotnet/core/install/linux
@@ -373,16 +408,6 @@ sudo apt install libsdl2-dev libopenal-dev libfreetype-dev libluajit-5.1-dev
 cd OpenRA && make && cd ..
 ```
 
-> **Known build issue (macOS + .NET 8):** If you see `error CS0121: The call is ambiguous` for `CryptoUtil.SHA1Hash` in `OpenRA.Game/Map/Map.cs`, change line 286 from:
-> ```csharp
-> return CryptoUtil.SHA1Hash([]);
-> ```
-> to:
-> ```csharp
-> return CryptoUtil.SHA1Hash(Array.Empty<byte>());
-> ```
-> Then re-run `make`.
-
 ### 6. Copy native libraries into OpenRA/bin/ (macOS only)
 
 ```bash
@@ -390,6 +415,12 @@ cp $(brew --prefix sdl2)/lib/libSDL2.dylib OpenRA/bin/SDL2.dylib
 cp $(brew --prefix openal-soft)/lib/libopenal.dylib OpenRA/bin/soft_oal.dylib
 cp $(brew --prefix freetype)/lib/libfreetype.dylib OpenRA/bin/freetype6.dylib
 cp $(brew --prefix luajit)/lib/libluajit-5.1.dylib OpenRA/bin/lua51.dylib
+```
+
+Or copy the same four libraries from an installed OpenRA app (Apple Silicon shown):
+
+```bash
+cp "/Applications/OpenRA - Red Alert.app/Contents/MacOS/arm64/"{SDL2,soft_oal,freetype6,lua51}.dylib OpenRA/bin/
 ```
 
 On Linux this step is not needed.
