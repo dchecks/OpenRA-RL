@@ -65,6 +65,10 @@ def main() -> None:
     attach_parser.add_argument("bot_type", help="Bot type from the lobby (e.g. rl-agent, scripted-agent)")
     attach_parser.add_argument("--session", required=True, help="Bridge session id of the bot's player")
 
+    # ── warm ───────────────────────────────────────────────────────
+    warm_parser = subparsers.add_parser("warm", help="Warm up a lobby bot (e.g. load its model) when it is placed in a lobby slot")
+    warm_parser.add_argument("bot_type", help="Bot type from the lobby (e.g. rl-agent, scripted-agent)")
+
     # ── sync-bots ──────────────────────────────────────────────────
     sync_parser = subparsers.add_parser("sync-bots", help="Write the registered lobby bots into the engine's skirmish AI list")
     sync_parser.add_argument("--engine-dir", required=True, help="OpenRA engine directory (the OpenRA/ submodule)")
@@ -224,6 +228,8 @@ def main() -> None:
             server_url=args.server_url,
             port=args.port,
         )
+    elif args.command == "warm":
+        commands.cmd_warm(bot_type=args.bot_type)
     elif args.command == "sync-bots":
         commands.cmd_sync_bots(engine_dir=args.engine_dir)
     elif args.command == "attach":

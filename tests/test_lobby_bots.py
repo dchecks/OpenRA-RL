@@ -76,3 +76,27 @@ async def test_observation_bot_steps_with_its_decisions_until_done():
     env.reset.assert_awaited_once()
     assert env.step.await_count == 3
     assert bot.decisions == 3
+
+
+def test_llm_warm_up_loads_the_saved_ollama_model_and_keeps_it_loaded():
+    # Requirement: placing the LLM bot in a lobby slot loads its Ollama model so the game doesn't wait for a cold start.
+    config = {"provider": "ollama", "llm": {"base_url": "http://localhost:11434/v1/chat/completions", "model": "test-model"}}
+    with patch("openra_env.bots.llm.load_saved_config", return_value=config), \
+            patch("openra_env.bots.llm.httpx.get", return_value=MagicMock(status_code=200)), \
+            patch("openra_env.bots.llm.httpx.post", return_value=MagicMock(status_code=200)) as post, \
+            patch("openra_env.bots.llm.subprocess.run") as run:
+        LLMBot.warm_up()
+
+    post.assert_called_once()
+    assert post.call_args.args[0] == "http://localhost:11434/api/generate"
+    assert post.call_args.kwargs["json"] == {"model": "test-model", "keep_alive": "1h"}
+    run.assert_not_called()
+
+
+def test_llm_warm_up_does_nothing_for_hosted_providers():
+    # Requirement: only a local Ollama model needs loading; hosted providers are left alone.
+    with patch("openra_env.bots.llm.load_saved_config", return_value={"provider": "openrouter", "llm": {}}), \
+            patch("openra_env.bots.llm.httpx.post") as post:
+        LLMBot.warm_up()
+
+    post.assert_not_called()

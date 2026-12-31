@@ -1,4 +1,8 @@
 import logging
+import subprocess
+import time
+
+import httpx
 
 from openra_env.agent import run_agent
 from openra_env.bots.base import LobbyBot
@@ -6,6 +10,9 @@ from openra_env.cli.wizard import load_saved_config
 from openra_env.config import load_config
 
 logger = logging.getLogger(__name__)
+
+OLLAMA_KEEP_ALIVE = "1h"
+OLLAMA_START_WAIT_S = 30
 
 
 class LLMBot(LobbyBot):
@@ -19,6 +26,42 @@ class LLMBot(LobbyBot):
     @classmethod
     def lobby_name(cls) -> str:
         return f"LLM ({cls.saved_llm().get('model')})"
+
+    @classmethod
+    def ollama_running(cls, root: str) -> bool:
+        try:
+            return httpx.get(f"{root}/api/version", timeout=2).status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    @classmethod
+    def warm_up(cls):
+        config = load_saved_config() or {}
+        if config.get("provider") != "ollama":
+            logger.info(f"LLMBot: Warm-up skipped reason=provider provider={config.get('provider')!r}")
+            return
+
+        llm = config.get("llm", {})
+        root = llm["base_url"].split("/v1/")[0]
+        if cls.ollama_running(root):
+            logger.debug(f"LLMBot: Ollama already running at {root}")
+        else:
+            logger.info(f"LLMBot: Starting Ollama for {root}")
+            subprocess.run(["open", "-a", "Ollama"], check=True)
+            for _ in range(OLLAMA_START_WAIT_S):
+                if cls.ollama_running(root):
+                    break
+                time.sleep(1)
+            logger.info(f"LLMBot: Ollama started running={cls.ollama_running(root)}")
+
+        logger.info(f"LLMBot: Loading model={llm['model']!r} keep_alive={OLLAMA_KEEP_ALIVE}")
+        start = time.time()
+        response = httpx.post(f"{root}/api/generate", json={"model": llm["model"], "keep_alive": OLLAMA_KEEP_ALIVE}, timeout=600)
+        elapsed = time.time() - start
+        if response.status_code != 200:
+            logger.error(f"LLMBot: Model load failed model={llm['model']!r} status={response.status_code} body={response.text!r} {elapsed:.1f}s")
+            return
+        logger.info(f"LLMBot: Model loaded model={llm['model']!r} {elapsed:.1f}s")
 
     async def play(self, server_url: str):
         llm = self.saved_llm()

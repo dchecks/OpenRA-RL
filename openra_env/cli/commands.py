@@ -317,6 +317,30 @@ def cmd_sync_bots(engine_dir: str):
     info(f"Wrote {len(LOBBY_BOTS)} lobby bot(s) to {mod_dir}: {names}")
 
 
+def configure_bot_logging():
+    import logging
+
+    sys.stdout.reconfigure(line_buffering=True)
+    logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(levelname)-5s - %(name)-10.10s - %(message)s - (%(filename)s:%(lineno)s)")
+
+
+def cmd_warm(bot_type: str):
+    import logging
+
+    from openra_env.bots import LOBBY_BOTS
+
+    configure_bot_logging()
+    log = logging.getLogger("warm")
+    bot_class = LOBBY_BOTS.get(bot_type)
+    if bot_class is None:
+        log.error(f"Unknown lobby bot type={bot_type!r} known={sorted(LOBBY_BOTS)}")
+        sys.exit(1)
+
+    log.info(f"Warming up bot={bot_class.__name__} type={bot_type}")
+    bot_class.warm_up()
+    log.info(f"Warm-up finished bot={bot_class.__name__}")
+
+
 def cmd_attach(bot_type: str, session_id: str):
     import asyncio
     import logging
@@ -331,8 +355,7 @@ def cmd_attach(bot_type: str, session_id: str):
     from openra_env.models import OpenRAAction, OpenRAObservation
     from openra_env.server.attached_environment import AttachedOpenRAEnvironment
 
-    sys.stdout.reconfigure(line_buffering=True)
-    logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(levelname)-5s - %(name)-10.10s - %(message)s - (%(filename)s:%(lineno)s)")
+    configure_bot_logging()
     log = logging.getLogger("attach")
 
     bot_class = LOBBY_BOTS.get(bot_type)

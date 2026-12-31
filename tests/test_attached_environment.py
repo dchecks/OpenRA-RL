@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
+from openra_env.models import ActionType, CommandModel
 from openra_env.server.attached_environment import AttachedOpenRAEnvironment
 
 
@@ -48,3 +49,47 @@ def test_opponent_is_not_described_as_a_scripted_ai(MockBridge, MockProcess):
     env = _attached_env()
 
     assert env._config.bot_type == "human"
+
+
+def _scripted_execute(env, observations):
+    sent = []
+
+    def execute(commands):
+        sent.append([(command.action, command.actor_id, command.item_type) for command in commands])
+        env._last_obs = observations.pop(0)
+        return {"tick": env._last_obs["tick"]}
+
+    env._execute_commands = execute
+    return sent
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_planning_starts_with_the_opening_while_the_game_runs(MockBridge, MockProcess):
+    # Requirement: lobby games never pause for the LLM, so it deploys its MCV and queues the first power plant, then plans while they build.
+    env = _attached_env()
+    sent = _scripted_execute(env, [
+        {"tick": 1, "units": [{"type": "mcv", "actor_id": 120}], "buildings": []},
+        {"tick": 2, "units": [], "buildings": []},
+        {"tick": 3, "units": [], "buildings": [{"type": "fact"}]},
+        {"tick": 4, "units": [], "buildings": [{"type": "fact"}]},
+    ])
+
+    env._before_planning()
+
+    assert sent[1] == [(ActionType.DEPLOY, 120, CommandModel(action=ActionType.DEPLOY).item_type)]
+    assert sent[-1][0][0] == ActionType.BUILD and sent[-1][0][2] == "powr"
+    assert env._pending_placements == {"powr": {"cell_x": 0, "cell_y": 0}}
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_opening_is_skipped_when_there_is_no_mcv(MockBridge, MockProcess):
+    # Requirement: with no MCV (e.g. already deployed) the opening sends nothing beyond reading the game state.
+    env = _attached_env()
+    sent = _scripted_execute(env, [{"tick": 1, "units": [], "buildings": [{"type": "fact"}]}])
+
+    env._before_planning()
+
+    assert sent == [[]]
+    assert env._pending_placements == {}

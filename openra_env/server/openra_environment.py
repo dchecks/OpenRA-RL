@@ -1259,6 +1259,7 @@ class OpenRAEnvironment(MCPEnvironment):
                     "turns_remaining": max(0, env._planning_max_turns - env._planning_turns_used),
                 }
 
+            env._before_planning()
             env._planning_active = True
             env._planning_start_time = time.time()
             env._planning_turns_used = 0
@@ -1734,9 +1735,7 @@ class OpenRAEnvironment(MCPEnvironment):
                 )
                 if already:
                     return {"error": f"'{building_type}' is already in the production queue."}
-            commands = [CommandModel(action=ActionType.BUILD, item_type=building_type)]
-            result = env._execute_commands(commands)
-            env._pending_placements[building_type] = {"cell_x": cell_x, "cell_y": cell_y}
+            result = env._queue_with_auto_placement(building_type, cell_x, cell_y)
             # Factual build confirmation with estimated ticks
             stats = get_building_stats(building_type)
             bld_cost = stats["cost"] if stats else 0
@@ -3137,6 +3136,14 @@ class OpenRAEnvironment(MCPEnvironment):
         reward, reward_vec = self._reward_fn.compute_all(self._last_obs)
 
         return self._build_observation(self._last_obs, reward, reward_vec)
+
+    def _before_planning(self):
+        logger.debug("Planning starts with no opening moves")
+
+    def _queue_with_auto_placement(self, building_type: str, cell_x: int, cell_y: int) -> dict:
+        result = self._execute_commands([CommandModel(action=ActionType.BUILD, item_type=building_type)])
+        self._pending_placements[building_type] = {"cell_x": cell_x, "cell_y": cell_y}
+        return result
 
     def _start_game(self) -> bool:
         # Single-session mode: launch a new OpenRA process.

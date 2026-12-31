@@ -16,6 +16,10 @@ class LobbyBot(ABC):
     def lobby_name(cls) -> str:
         ...
 
+    @classmethod
+    def warm_up(cls):
+        logger.info(f"{cls.__name__}: Nothing to warm up")
+
     @abstractmethod
     async def play(self, server_url: str):
         ...
