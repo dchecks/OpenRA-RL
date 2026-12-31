@@ -47,7 +47,7 @@ class LLMBot(LobbyBot):
             logger.debug(f"LLMBot: Ollama already running at {root}")
         else:
             logger.info(f"LLMBot: Starting Ollama for {root}")
-            subprocess.run(["open", "-a", "Ollama"], check=True)
+            subprocess.run(["open", "-g", "-j", "-a", "Ollama"], check=True)
             for _ in range(OLLAMA_START_WAIT_S):
                 if cls.ollama_running(root):
                     break
