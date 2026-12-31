@@ -24,7 +24,7 @@ def test_every_trace_entry_is_published_with_the_bot_identity():
 
 def test_window_receives_earlier_events_then_live_ones():
     # Requirement: opening the window shows what already happened, then streams new events as they arrive.
-    hub = DebugHub()
+    hub = DebugHub(game_pid=1)
     hub.add({"session": "abc123", "entry": {"role": "status", "content": "first"}})
 
     async def read_two():
@@ -39,3 +39,12 @@ def test_window_receives_earlier_events_then_live_ones():
     assert '"first"' in first and first.startswith("data: ")
     assert '"second"' in second
     assert hub.subscribers == []
+
+
+def test_window_stays_open_after_the_game_when_close_with_game_is_unticked():
+    # Requirement: the "Close when OpenRA-RL closes" tick box decides whether the window closes once the game process is gone.
+    hub = DebugHub(game_pid=999999999)
+
+    assert hub.should_close() is True
+    hub.close_with_game = False
+    assert hub.should_close() is False

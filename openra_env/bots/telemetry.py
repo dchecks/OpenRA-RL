@@ -27,7 +27,8 @@ class DebugTelemetry:
     @classmethod
     def ensure_hub(cls, game_pid: int):
         if cls.hub_running():
-            logger.debug(f"Debug window already running at {HUB_URL}")
+            logger.debug(f"Debug window already running at {HUB_URL}, following game_pid={game_pid}")
+            httpx.post(f"{HUB_URL}/watch", json={"game_pid": game_pid}, timeout=1)
             return
         executable = Path(sys.executable).parent / "openra-rl"
         logger.info(f"Starting debug window {executable} game_pid={game_pid}")

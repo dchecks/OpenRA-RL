@@ -20,9 +20,14 @@ GAME_WATCH_INTERVAL_S = 2
 
 class DebugHub:
 
-    def __init__(self):
+    def __init__(self, game_pid: int):
         self.events: list[dict] = []
         self.subscribers: list[asyncio.Queue] = []
+        self.game_pid = game_pid
+        self.close_with_game = True
+
+    def should_close(self) -> bool:
+        return self.close_with_game and not game_running(self.game_pid)
 
     def add(self, event: dict):
         self.events.append(event)
@@ -61,6 +66,22 @@ class DebugHub:
         async def stream():
             return StreamingResponse(self.stream(), media_type="text/event-stream")
 
+        @app.get("/settings")
+        async def settings():
+            return {"close_with_game": self.close_with_game, "game_pid": self.game_pid}
+
+        @app.post("/settings")
+        async def update_settings(close_with_game: bool = Body(..., embed=True)):
+            self.close_with_game = close_with_game
+            logger.info(f"Debug window close_with_game={close_with_game} game_pid={self.game_pid}")
+            return {"close_with_game": self.close_with_game}
+
+        @app.post("/watch")
+        async def watch(game_pid: int = Body(..., embed=True)):
+            logger.info(f"Debug window now follows game_pid={game_pid} previous={self.game_pid}")
+            self.game_pid = game_pid
+            return {"game_pid": self.game_pid}
+
         return app
 
 
@@ -75,15 +96,15 @@ def game_running(game_pid: int) -> bool:
 def run_debug_window(game_pid: int):
     import webview
 
-    hub = DebugHub()
+    hub = DebugHub(game_pid)
     server = start_background_app(hub.create_app(), HUB_HOST, HUB_PORT, "/health")
     logger.info(f"Debug window server running at {HUB_URL} game_pid={game_pid}")
     window = webview.create_window(WINDOW_TITLE, HUB_URL, width=1100, height=800)
 
     def close_when_game_exits():
-        while game_running(game_pid):
+        while not hub.should_close():
             time.sleep(GAME_WATCH_INTERVAL_S)
-        logger.info(f"Game process {game_pid} exited, closing debug window events={len(hub.events)}")
+        logger.info(f"Game process {hub.game_pid} exited, closing debug window events={len(hub.events)}")
         window.destroy()
 
     webview.start(close_when_game_exits)
@@ -121,12 +142,18 @@ PAGE = """<!doctype html>
   .status { border-color: #a55; }
   details summary { cursor: pointer; color: #aaa; }
   #empty { color: #777; padding: 20px; }
+  #header { display: flex; align-items: center; justify-content: space-between; background: #262626; border-bottom: 1px solid #333; padding-right: 12px; }
+  #header h2 { border-bottom: none; }
+  #header label { color: #bbb; font-size: 12px; cursor: pointer; white-space: nowrap; }
 </style>
 </head>
 <body>
 <div id="bots"><h2>Bots</h2><div id="botlist"></div></div>
 <div id="main">
-  <h2 id="title">Waiting for an LLM bot to start</h2>
+  <div id="header">
+    <h2 id="title">Waiting for an LLM bot to start</h2>
+    <label><input type="checkbox" id="closeWithGame" checked> Close when OpenRA-RL closes</label>
+  </div>
   <div id="state"></div>
   <div id="log"><div id="empty">The log for the selected bot appears here.</div></div>
 </div>
@@ -212,6 +239,10 @@ function select(id) {
   const log = document.getElementById("log");
   log.scrollTop = log.scrollHeight;
 }
+
+const closeWithGame = document.getElementById("closeWithGame");
+fetch("/settings").then((r) => r.json()).then((s) => { closeWithGame.checked = s.close_with_game; });
+closeWithGame.onchange = () => fetch("/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({close_with_game: closeWithGame.checked})});
 
 new EventSource("/stream").onmessage = (msg) => {
   const event = JSON.parse(msg.data);
