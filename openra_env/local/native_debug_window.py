@@ -1,0 +1,84 @@
+import logging
+
+import AppKit
+import Foundation
+import Quartz
+import WebKit
+from PyObjCTools import AppHelper
+
+logger = logging.getLogger(__name__)
+
+WINDOW_WIDTH = 1100
+WINDOW_HEIGHT = 800
+WINDOW_STYLE = (
+    AppKit.NSWindowStyleMaskTitled
+    | AppKit.NSWindowStyleMaskClosable
+    | AppKit.NSWindowStyleMaskResizable
+    | AppKit.NSWindowStyleMaskMiniaturizable
+)
+
+
+class DebugWindowDelegate(AppKit.NSObject):
+
+    def windowWillClose_(self, notification):
+        logger.info("Debug window closed")
+        AppHelper.stopEventLoop()
+
+
+class NativeDebugWindow:
+
+    def __init__(self, title: str, url: str, game_pid: int):
+        self.title = title
+        self.url = url
+        self.game_pid = game_pid
+        self.window = None
+        self.delegate = DebugWindowDelegate.alloc().init()
+
+    def game_window_center(self) -> tuple[float, float] | None:
+        windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+        game_windows = [info["kCGWindowBounds"] for info in windows if info["kCGWindowOwnerPID"] == self.game_pid and info["kCGWindowLayer"] == 0]
+        if not game_windows:
+            return None
+        bounds = max(game_windows, key=lambda window: window["Width"] * window["Height"])
+        return bounds["X"] + bounds["Width"] / 2, bounds["Y"] + bounds["Height"] / 2
+
+    def target_screen(self) -> AppKit.NSScreen:
+        screens = list(AppKit.NSScreen.screens())
+        center = self.game_window_center()
+        if center is None:
+            logger.info(f"Game window not found for pid={self.game_pid}, using primary screen of {len(screens)}")
+            return screens[0]
+
+        primary_height = screens[0].frame().size.height
+        point = Foundation.NSMakePoint(center[0], primary_height - center[1])
+        others = [screen for screen in screens if not Foundation.NSPointInRect(point, screen.frame())]
+        logger.info(f"Game window centre={center} screens={len(screens)} other_screens={len(others)}")
+        return others[0] if others else screens[0]
+
+    def open(self):
+        app = AppKit.NSApplication.sharedApplication()
+        app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+
+        visible = self.target_screen().visibleFrame()
+        rect = Foundation.NSMakeRect(
+            visible.origin.x + (visible.size.width - WINDOW_WIDTH) / 2,
+            visible.origin.y + (visible.size.height - WINDOW_HEIGHT) / 2,
+            WINDOW_WIDTH,
+            WINDOW_HEIGHT,
+        )
+        self.window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(rect, WINDOW_STYLE, AppKit.NSBackingStoreBuffered, False)
+        self.window.setTitle_(self.title)
+        self.window.setReleasedWhenClosed_(False)
+        self.window.setDelegate_(self.delegate)
+
+        web_view = WebKit.WKWebView.alloc().initWithFrame_configuration_(rect, WebKit.WKWebViewConfiguration.alloc().init())
+        web_view.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(self.url)))
+        self.window.setContentView_(web_view)
+        self.window.orderFrontRegardless()
+        logger.info(f"Debug window shown without taking focus at x={rect.origin.x:.0f} y={rect.origin.y:.0f}")
+
+    def close(self):
+        AppHelper.callAfter(self.window.close)
+
+    def run(self):
+        AppHelper.runEventLoop()

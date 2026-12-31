@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import time
 
 from fastapi import Body, FastAPI
@@ -94,21 +95,23 @@ def game_running(game_pid: int) -> bool:
 
 
 def run_debug_window(game_pid: int):
-    import webview
+    from openra_env.local.native_debug_window import NativeDebugWindow
 
     hub = DebugHub(game_pid)
     server = start_background_app(hub.create_app(), HUB_HOST, HUB_PORT, "/health")
     logger.info(f"Debug window server running at {HUB_URL} game_pid={game_pid}")
-    window = webview.create_window(WINDOW_TITLE, HUB_URL, width=1100, height=800)
+    window = NativeDebugWindow(WINDOW_TITLE, HUB_URL, game_pid)
+    window.open()
 
     def close_when_game_exits():
         while not hub.should_close():
             time.sleep(GAME_WATCH_INTERVAL_S)
         logger.info(f"Game process {hub.game_pid} exited, closing debug window events={len(hub.events)}")
-        window.destroy()
+        window.close()
 
-    webview.start(close_when_game_exits)
-    logger.info(f"Debug window closed events={len(hub.events)}")
+    threading.Thread(target=close_when_game_exits, daemon=True).start()
+    window.run()
+    logger.info(f"Debug window stopped events={len(hub.events)}")
     server.close()
 
 
