@@ -310,7 +310,9 @@ def cmd_mcp_server(server_url: Optional[str] = None, port: int = 8000) -> None:
 def cmd_attach(bot_type: str, session_id: str):
     import asyncio
     import logging
+    import os
     import socket
+    import threading
 
     from openenv.core.env_server import create_app
 
@@ -319,6 +321,7 @@ def cmd_attach(bot_type: str, session_id: str):
     from openra_env.models import OpenRAAction, OpenRAObservation
     from openra_env.server.attached_environment import AttachedOpenRAEnvironment
 
+    sys.stdout.reconfigure(line_buffering=True)
     logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(levelname)-5s - %(name)-10.10s - %(message)s - (%(filename)s:%(lineno)s)")
     log = logging.getLogger("attach")
 
@@ -326,6 +329,13 @@ def cmd_attach(bot_type: str, session_id: str):
     if bot_class is None:
         log.error(f"{session_id}: Unknown lobby bot type={bot_type!r} known={sorted(LOBBY_BOTS)}")
         sys.exit(1)
+
+    def exit_when_game_closes():
+        sys.stdin.read()
+        log.info(f"{session_id}: Game process closed stdin, exiting")
+        os._exit(0)
+
+    threading.Thread(target=exit_when_game_closes, daemon=True).start()
 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
