@@ -122,3 +122,18 @@ def test_every_lobby_bot_lives_in_its_own_folder():
     assert LOBBY_BOTS["rl-agent"].__module__ == "openra_env.bots.llm.llm"
     assert all(len(parts) == 4 and parts[2] == parts[3] for parts in modules)
     assert "openra_env.bots.llm.telemetry" not in {bot_class.__module__ for bot_class in LOBBY_BOTS.values()}
+
+
+def test_websocket_frame_logs_drop_to_trace_level(monkeypatch):
+    # Requirement: websocket frame dumps log at TRACE, below the DEBUG level every bot process runs at, so they don't flood bot logs; other records are untouched.
+    import logging
+
+    from openra_env.cli.commands import TRACE, TraceLevelFilter
+
+    monkeypatch.setattr(logging.getLogger(), "level", logging.DEBUG)
+    frame = logging.LogRecord("websockets.client", logging.DEBUG, __file__, 1, "> TEXT %r", ("{}",), None)
+    info = logging.LogRecord("websockets.client", logging.INFO, __file__, 1, "connection open", (), None)
+
+    assert TraceLevelFilter().filter(frame) is False
+    assert (frame.levelno, frame.levelname) == (TRACE, "TRACE")
+    assert TraceLevelFilter().filter(info) is True

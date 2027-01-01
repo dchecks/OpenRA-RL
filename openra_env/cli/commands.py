@@ -1,5 +1,6 @@
 """Subcommand implementations for the openra-rl CLI."""
 
+import logging
 import shutil
 import subprocess
 import sys
@@ -317,11 +318,25 @@ def cmd_sync_bots(engine_dir: str):
     info(f"Wrote {len(LOBBY_BOTS)} lobby bot(s) to {mod_dir}: {names}")
 
 
-def configure_bot_logging():
-    import logging
+TRACE = 5
+TRACE_LOGGERS = ("websockets.client", "websockets.server")
 
+
+class TraceLevelFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.DEBUG:
+            return True
+        record.levelno = TRACE
+        record.levelname = "TRACE"
+        return logging.getLogger().isEnabledFor(TRACE)
+
+
+def configure_bot_logging():
     sys.stdout.reconfigure(line_buffering=True)
+    logging.addLevelName(TRACE, "TRACE")
     logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(levelname)-5s - %(name)-10.10s - %(message)s - (%(filename)s:%(lineno)s)")
+    for name in TRACE_LOGGERS:
+        logging.getLogger(name).addFilter(TraceLevelFilter())
 
 
 def cmd_debug_window(game_pid: int):
