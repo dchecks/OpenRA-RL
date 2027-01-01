@@ -3,7 +3,6 @@
 import os
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 import yaml
@@ -12,10 +11,7 @@ from openra_env.config import (
     TOOL_CATEGORIES,
     AlertPromptsConfig,
     AlertsConfig,
-    AgentConfig,
-    CompressionConfig,
     GameConfig,
-    LLMConfig,
     OpenRARLConfig,
     OpponentConfig,
     PlanningConfig,
@@ -43,8 +39,6 @@ class TestDefaults:
         assert cfg.opponent.bot_type == "beginner"
         assert cfg.planning.enabled is True
         assert cfg.reward.victory == 1.0
-        assert cfg.llm.model == "qwen/qwen3-coder-next"
-        assert cfg.agent.max_time_s == 1800
 
     def test_all_tool_categories_enabled_by_default(self):
         cfg = OpenRARLConfig()
@@ -76,7 +70,6 @@ class TestDefaults:
         with _clean_env():
             cfg = load_config(config_path="__nonexistent__.yaml")
             assert cfg.game.mod == "ra"
-            assert cfg.llm.base_url == "https://openrouter.ai/api/v1/chat/completions"
 
 
 # ── YAML Loading ──────────────────────────────────────────────────────
@@ -104,22 +97,6 @@ class TestYAMLLoading:
         with _temp_yaml({}) as path, _clean_env():
             cfg = load_config(config_path=path)
             assert cfg.game.mod == "ra"
-
-    def test_llm_config_from_yaml(self):
-        data = {
-            "llm": {
-                "base_url": "http://localhost:11434/v1/chat/completions",
-                "model": "llama3.1:70b",
-                "api_key": "",
-                "extra_headers": {},
-            }
-        }
-        with _temp_yaml(data) as path, _clean_env():
-            cfg = load_config(config_path=path)
-            assert cfg.llm.base_url == "http://localhost:11434/v1/chat/completions"
-            assert cfg.llm.model == "llama3.1:70b"
-            assert cfg.llm.api_key == ""
-            assert cfg.llm.extra_headers == {}
 
 
 # ── Environment Variable Precedence ──────────────────────────────────
@@ -153,32 +130,6 @@ class TestEnvVarPrecedence:
             cfg = load_config(config_path="__nonexistent__.yaml")
             assert cfg.game.record_replays is True
 
-    def test_openrouter_api_key_env(self):
-        with _clean_env(OPENROUTER_API_KEY="sk-test-123"):
-            cfg = load_config(config_path="__nonexistent__.yaml")
-            assert cfg.llm.api_key == "sk-test-123"
-
-    def test_llm_api_key_overrides_openrouter(self):
-        """LLM_API_KEY should take precedence over OPENROUTER_API_KEY."""
-        with _clean_env(OPENROUTER_API_KEY="sk-old", LLM_API_KEY="sk-new"):
-            cfg = load_config(config_path="__nonexistent__.yaml")
-            assert cfg.llm.api_key == "sk-new"
-
-    def test_llm_base_url_env(self):
-        with _clean_env(LLM_BASE_URL="http://localhost:1234/v1/chat/completions"):
-            cfg = load_config(config_path="__nonexistent__.yaml")
-            assert cfg.llm.base_url == "http://localhost:1234/v1/chat/completions"
-
-    def test_llm_model_env(self):
-        with _clean_env(LLM_MODEL="my-local-model"):
-            cfg = load_config(config_path="__nonexistent__.yaml")
-            assert cfg.llm.model == "my-local-model"
-
-    def test_max_time_env(self):
-        with _clean_env(MAX_TIME="3600"):
-            cfg = load_config(config_path="__nonexistent__.yaml")
-            assert cfg.agent.max_time_s == 3600
-
 
 # ── Constructor Override Precedence ───────────────────────────────────
 
@@ -194,24 +145,6 @@ class TestOverridePrecedence:
         with _clean_env(BOT_TYPE="hard"):
             cfg = load_config(config_path="__nonexistent__.yaml", opponent={"bot_type": "easy"})
             assert cfg.opponent.bot_type == "hard"
-
-    def test_cli_overrides_beat_env(self):
-        """Explicit CLI flags should beat environment variables."""
-        with _clean_env(OPENROUTER_MODEL="env-model"):
-            cfg = load_config(
-                config_path="__nonexistent__.yaml",
-                cli_overrides={"llm": {"model": "cli-model"}},
-            )
-            assert cfg.llm.model == "cli-model"
-
-    def test_cli_overrides_beat_yaml_and_env(self):
-        data = {"llm": {"model": "yaml-model"}}
-        with _temp_yaml(data) as path, _clean_env(LLM_MODEL="env-model"):
-            cfg = load_config(
-                config_path=path,
-                cli_overrides={"llm": {"model": "cli-model"}},
-            )
-            assert cfg.llm.model == "cli-model"
 
 
 # ── Boolean Coercion ──────────────────────────────────────────────────
@@ -349,41 +282,6 @@ class TestPlanningSync:
             assert cfg.tools.categories.planning is False
 
 
-# ── LLM Config ────────────────────────────────────────────────────────
-
-
-class TestLLMConfig:
-    def test_local_model_no_key(self):
-        cfg = LLMConfig(
-            base_url="http://localhost:11434/v1/chat/completions",
-            api_key="",
-            model="llama3.1:70b",
-        )
-        assert cfg.api_key == ""
-        assert "localhost" in cfg.base_url
-
-    def test_remote_model_with_key(self):
-        cfg = LLMConfig(api_key="sk-test-123")
-        assert cfg.api_key == "sk-test-123"
-
-    def test_extra_headers_default(self):
-        cfg = LLMConfig()
-        assert "HTTP-Referer" in cfg.extra_headers
-        assert "X-Title" in cfg.extra_headers
-
-    def test_extra_headers_empty_for_local(self):
-        cfg = LLMConfig(extra_headers={})
-        assert cfg.extra_headers == {}
-
-    def test_temperature_default_none(self):
-        cfg = LLMConfig()
-        assert cfg.temperature is None
-
-    def test_temperature_set(self):
-        cfg = LLMConfig(temperature=0.7)
-        assert cfg.temperature == 0.7
-
-
 # ── Alert Config ──────────────────────────────────────────────────────
 
 
@@ -476,9 +374,6 @@ class TestValidation:
 _CONFIG_ENV_VARS = [
     "OPENRA_PATH", "RECORD_REPLAYS", "BOT_TYPE", "AI_SLOT",
     "PLANNING_ENABLED", "PLANNING_MAX_TURNS", "PLANNING_MAX_TIME",
-    "OPENROUTER_API_KEY", "OPENROUTER_MODEL",
-    "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL",
-    "OPENRA_URL", "MAX_TIME", "LLM_AGENT_LOG",
 ]
 
 
@@ -534,8 +429,6 @@ class TestPromptsConfig:
     def test_default_prompts_have_values(self):
         """PromptsConfig defaults should have non-empty values for key fields."""
         p = PromptsConfig()
-        assert "end_planning_phase" in p.planning_nudge
-        assert "tool" in p.no_tool_nudge.lower()
         assert "{building}" in p.power_warning
         assert "{count}" in p.alerts.idle_army
 
@@ -550,7 +443,7 @@ class TestPromptsConfig:
         """Override prompts via config YAML."""
         data = {
             "prompts": {
-                "no_tool_nudge": "Please call a tool now.",
+                "planning_complete": "Go.",
                 "alerts": {
                     "low_power": "Power is low: {balance}",
                 },
@@ -558,7 +451,7 @@ class TestPromptsConfig:
         }
         with _temp_yaml(data) as path:
             config = load_config(config_path=path)
-        assert config.prompts.no_tool_nudge == "Please call a tool now."
+        assert config.prompts.planning_complete == "Go."
         assert config.prompts.alerts.low_power == "Power is low: {balance}"
         # Other fields keep defaults
         assert "combat units idle" in config.prompts.alerts.idle_army
@@ -576,55 +469,6 @@ class TestPromptsConfig:
         result = p.placement_failed.format(building="powr", reason="no valid position")
         assert "powr" in result
         assert "no valid position" in result
-
-    def test_planning_prompt_template(self):
-        """Planning prompt template should accept all expected variables."""
-        p = PromptsConfig()
-        result = p.planning_prompt.format(
-            max_turns=10, map_name="test", map_width=64, map_height=64,
-            base_x=10, base_y=10, enemy_x=50, enemy_y=50,
-            faction="russia", side="Soviet",
-            opponent_summary="Easy AI", planning_nudge=p.planning_nudge,
-        )
-        assert "10 turns" in result
-        assert "russia" in result
-        assert "end_planning_phase" in result
-
-    def test_backward_compat_system_prompt_migration(self):
-        """agent.system_prompt should migrate to prompts.system_prompt."""
-        config = OpenRARLConfig(agent=AgentConfig(system_prompt="My custom prompt"))
-        assert config.prompts.system_prompt == "My custom prompt"
-
-    def test_prompts_system_prompt_takes_precedence(self):
-        """prompts.system_prompt should win over agent.system_prompt."""
-        config = OpenRARLConfig(
-            agent=AgentConfig(system_prompt="agent version"),
-            prompts=PromptsConfig(system_prompt="prompts version"),
-        )
-        assert config.prompts.system_prompt == "prompts version"
-
-    def test_backward_compat_system_prompt_file_migration(self):
-        """agent.system_prompt_file should migrate to prompts.system_prompt_file."""
-        config = OpenRARLConfig(agent=AgentConfig(system_prompt_file="/tmp/test.txt"))
-        assert config.prompts.system_prompt_file == "/tmp/test.txt"
-
-    def test_env_var_prompts_file(self):
-        """PROMPTS_FILE env var should set prompts.prompts_file."""
-        with patch.dict(os.environ, {"PROMPTS_FILE": "/tmp/prompts.yaml"}, clear=False):
-            config = load_config(config_path="/nonexistent/config.yaml")
-        assert config.prompts.prompts_file == "/tmp/prompts.yaml"
-
-    def test_game_start_template(self):
-        """Game start template should render correctly."""
-        p = PromptsConfig()
-        result = p.game_start.format(
-            strategy_section="\n\nRush strategy",
-            briefing="Map: test",
-            mcv_note=" Your MCV is unit 42.",
-        )
-        assert "Game started!" in result
-        assert "Rush strategy" in result
-        assert "unit 42" in result
 
     def test_insufficient_funds_template(self):
         """Insufficient funds template should render correctly."""
@@ -661,79 +505,16 @@ class TestPromptsConfig:
         assert "powr" in result
         assert "already queued" in result
 
-    def test_max_alerts_default(self):
-        """AlertsConfig max_alerts should default to 0 (unlimited)."""
-        cfg = AlertsConfig()
-        assert cfg.max_alerts == 0
-
-
-# ── Compression Config ───────────────────────────────────────────────
-
-
-class TestCompressionConfig:
-    def test_defaults(self):
-        c = CompressionConfig()
-        assert c.include_strategy is True
-        assert c.include_military is True
-        assert c.include_production is True
-
-    def test_disable_strategy(self):
-        c = CompressionConfig(include_strategy=False)
-        assert c.include_strategy is False
-
-    def test_llm_compression_strategy_default(self):
-        llm = LLMConfig()
-        assert llm.compression_strategy == "sliding_window"
-
-    def test_llm_compression_trigger_default(self):
-        llm = LLMConfig()
-        assert llm.compression_trigger == 0
-
-    def test_compression_strategy_none(self):
-        llm = LLMConfig(compression_strategy="none")
-        assert llm.compression_strategy == "none"
-
-    def test_compression_trigger_custom(self):
-        llm = LLMConfig(compression_trigger=60)
-        assert llm.compression_trigger == 60
-
-    def test_prompts_compression_field(self):
-        p = PromptsConfig()
-        assert isinstance(p.compression, CompressionConfig)
-        assert p.compression.include_strategy is True
-
     def test_move_eta_template(self):
         p = PromptsConfig()
         result = p.move_eta.format(ticks=183, seconds=7.3)
         assert "183" in result
         assert "7.3" in result
 
-    def test_full_config_compression_yaml(self):
-        """Compression fields round-trip through YAML config loading."""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-            yaml.dump({
-                "llm": {
-                    "compression_strategy": "none",
-                    "compression_trigger": 60,
-                    "keep_last_messages": 20,
-                },
-                "prompts": {
-                    "compression": {
-                        "include_strategy": False,
-                        "include_military": True,
-                        "include_production": False,
-                    }
-                }
-            }, f)
-            f.flush()
-            cfg = load_config(f.name)
-        os.unlink(f.name)
-        assert cfg.llm.compression_strategy == "none"
-        assert cfg.llm.compression_trigger == 60
-        assert cfg.llm.keep_last_messages == 20
-        assert cfg.prompts.compression.include_strategy is False
-        assert cfg.prompts.compression.include_production is False
-        assert cfg.prompts.compression.include_military is True
+    def test_max_alerts_default(self):
+        """AlertsConfig max_alerts should default to 0 (unlimited)."""
+        cfg = AlertsConfig()
+        assert cfg.max_alerts == 0
 
 
 # ── Opponent Config ──────────────────────────────────────────────────

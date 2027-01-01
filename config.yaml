@@ -4,7 +4,7 @@
 # Uncomment and change any value to override.
 # Environment variables always take highest priority (see docs for mapping).
 #
-# Precedence: env vars > CLI args > constructor args > this file > defaults
+# Precedence: env vars > constructor args > this file > defaults
 
 # ── Game Engine ───────────────────────────────────────────────────────
 game:
@@ -93,54 +93,12 @@ opponent:
 #   minimap: true                    # Show ASCII minimap in turn briefing
 #   max_alerts: 0                    # Max alerts per turn (0 = unlimited)
 
-# ── LLM Model ────────────────────────────────────────────────────────
-# llm:
-#   base_url: "https://openrouter.ai/api/v1/chat/completions"
-#   api_key: ""                       # Empty = not required (local models)
-#   model: "qwen/qwen3-coder-next"
-#   max_tokens: 1500
-#   temperature: null                 # null = provider default
-#   top_p: null                       # null = provider default
-#   keep_last_messages: 40            # Messages to keep after compression
-#   compression_strategy: "sliding_window"  # "sliding_window" or "none"
-#   compression_trigger: 0            # Compress at this count (0 = keep_last * 2)
-#   max_retries: 4                    # Retry on transient errors
-#   retry_backoff_s: 10               # Base backoff (multiplied by attempt)
-#   request_timeout_s: 120.0          # HTTP timeout per request
-#   extra_headers:                    # Custom headers (OpenRouter-specific)
-#     HTTP-Referer: "https://github.com/openra-rl"
-#     X-Title: "OpenRA-RL Agent"
-
-# ── Agent Runtime ─────────────────────────────────────────────────────
-# agent:
-#   server_url: "http://localhost:8000"  # OpenRA-RL server ($OPENRA_URL)
-#   max_turns: 0                      # 0 = unlimited
-#   max_time_s: 1800                  # 30 minutes ($MAX_TIME)
-#   verbose: false
-#   log_file: ""                      # Log file path ($LLM_AGENT_LOG)
-#   agent_name: ""                    # Leaderboard display name ($AGENT_NAME); empty = model name
-#   agent_type: ""                    # Scripted/LLM/RL ($AGENT_TYPE); empty = auto-detect
-#   agent_url: ""                     # GitHub/project URL shown on leaderboard ($AGENT_URL)
-#   bench_upload: true                 # Auto-upload results after each game ($BENCH_UPLOAD)
-#   bench_url: "https://openra-rl-openra-bench.hf.space"  # Leaderboard URL ($BENCH_URL)
-#   memory_enabled: true               # Cross-episode memory (ERL-style reflection)
-#   memory_dir: "~/.openra-rl/memory"  # Directory for memory.json
-#   memory_max_entries: 5              # Max episodes injected into system prompt
-#   checkpoint_interval: 3000          # Ticks between in-game checkpoints (0 = disabled)
-
 # ── Prompts ──────────────────────────────────────────────────────────
-# All LLM-facing text. Override individual fields here, or point
-# prompts_file to a separate YAML (copy openra_env/prompts/default_prompts.yaml).
+# All LLM-facing text. Override individual fields here.
 # Templates use Python str.format() placeholders: {variable_name}
 # prompts:
-#   system_prompt: ""                 # Inline system prompt (overrides built-in)
-#   system_prompt_file: ""            # Path to .txt system prompt ($SYSTEM_PROMPT_FILE)
-#   prompts_file: ""                  # Path to prompts YAML ($PROMPTS_FILE)
-#   planning_nudge: "Call end_planning_phase(strategy='...') when ready to start."
 #   planning_complete: "Planning complete. Game is now live."
-#   no_tool_nudge: "No tool was called. A tool call is required each turn."
-#   continue_nudge: "The game is still in progress."
 #   alerts:                           # Alert message templates
 #     low_power: "LOW POWER: {balance} — production runs at 1/3 speed"
 #     idle_army: "IDLE ARMY: {count} combat units idle"
-#     # ... see openra_env/prompts/default_prompts.yaml for all fields
+#     # ... see PromptsConfig in openra_env/config.py for all fields

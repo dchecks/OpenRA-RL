@@ -121,48 +121,6 @@ class AlertsConfig(BaseModel):
     max_alerts: int = 0  # 0 = unlimited; set >0 to cap alerts per turn
 
 
-class LLMConfig(BaseModel):
-    base_url: str = "https://openrouter.ai/api/v1/chat/completions"
-    api_key: str = ""
-    model: str = "qwen/qwen3-coder-next"
-    max_tokens: int = 1500
-    temperature: Optional[float] = None
-    top_p: Optional[float] = None
-    keep_last_messages: int = 40
-    compression_strategy: str = "sliding_window"  # "sliding_window" or "none"
-    compression_trigger: int = 0  # 0 = keep_last_messages * 2
-    max_retries: int = 4
-    retry_backoff_s: int = 10
-    request_timeout_s: float = 120.0
-    reasoning_effort: Optional[str] = None  # "none", "low", "medium", "high"
-    extra_headers: dict[str, str] = Field(
-        default_factory=lambda: {
-            "HTTP-Referer": "https://github.com/openra-rl",
-            "X-Title": "OpenRA-RL Agent",
-        }
-    )
-
-
-class AgentConfig(BaseModel):
-    server_url: str = "http://localhost:8000"
-    max_turns: int = 0  # 0 = unlimited
-    max_time_s: int = 1800
-    verbose: bool = False
-    log_file: str = ""
-    agent_name: str = ""  # Display name on leaderboard; empty = model name
-    agent_type: str = ""  # Scripted/LLM/RL; empty = auto-detect
-    agent_url: str = ""  # GitHub/project URL shown on leaderboard
-    bench_upload: bool = True  # Auto-upload results to bench after each game
-    bench_url: str = "https://openra-rl-openra-bench.hf.space"
-    hf_token: str = ""  # HuggingFace token for verified bench submissions
-    system_prompt: str = ""  # deprecated — use prompts.system_prompt
-    system_prompt_file: str = ""  # deprecated — use prompts.system_prompt_file
-    memory_enabled: bool = True  # Cross-episode memory (ERL-style reflection)
-    memory_dir: str = "~/.openra-rl/memory"  # Directory for memory.json
-    memory_max_entries: int = 5  # Max episodes injected into system prompt
-    checkpoint_interval: int = 3000  # Ticks between in-game checkpoints (0 = disabled)
-
-
 class AlertPromptsConfig(BaseModel):
     """Templates for in-game alert messages.
 
@@ -189,41 +147,13 @@ class AlertPromptsConfig(BaseModel):
     )
 
 
-class CompressionConfig(BaseModel):
-    """Controls what context is preserved in history compression summaries."""
-    include_strategy: bool = True  # Preserve planning strategy
-    include_military: bool = True  # Include kill/death counts
-    include_production: bool = True  # Track what was produced
-
-
 class PromptsConfig(BaseModel):
     """All LLM-facing text, configurable for customization.
 
     Templates use Python str.format() placeholders. Override individual
-    fields in config.yaml, or point prompts_file to a YAML with all prompts.
+    fields in config.yaml.
     """
 
-    # ── System prompt ────────────────────────────────────────────────
-    system_prompt: str = ""  # inline override (highest priority)
-    system_prompt_file: str = ""  # path to .txt file override
-    prompts_file: str = ""  # path to YAML with all prompts below
-
-    # ── Planning phase ───────────────────────────────────────────────
-    # Variables: {max_turns}, {map_name}, {map_width}, {map_height},
-    #   {base_x}, {base_y}, {enemy_x}, {enemy_y}, {faction}, {side},
-    #   {opponent_summary}, {planning_nudge}
-    planning_prompt: str = (
-        "## PRE-GAME PLANNING PHASE\n"
-        "You have {max_turns} turns to plan.\n\n"
-        "### Map Intel\n"
-        "Map: {map_name} ({map_width}x{map_height})\n"
-        "Your base: ({base_x}, {base_y})\n"
-        "Enemy estimated: ({enemy_x}, {enemy_y})\n"
-        "Your faction: {faction} ({side})\n\n"
-        "### Opponent Intelligence\n{opponent_summary}\n\n"
-        "{planning_nudge}"
-    )
-    planning_nudge: str = "Call end_planning_phase(strategy='...') when ready to start."
     planning_instructions: str = (
         "Planning phase active. Available tools: get_faction_briefing "
         "(all unit/building stats), get_map_analysis (terrain/resources), "
@@ -231,16 +161,6 @@ class PromptsConfig(BaseModel):
         "Call end_planning_phase(strategy=...) to begin gameplay."
     )
     planning_complete: str = "Planning complete. Game is now live."
-
-    # ── Game start ───────────────────────────────────────────────────
-    # Variables: {strategy_section}, {briefing}, {mcv_note}
-    game_start: str = "Game started!{strategy_section}\n\n{briefing}{mcv_note}"
-
-    # ── Agent nudges ─────────────────────────────────────────────────
-    no_tool_nudge: str = "No tool was called. A tool call is required each turn."
-    continue_nudge: str = "The game is still in progress."
-    compression_suffix: str = "Game continues from current state."
-    sanitize_bridge: str = "Acknowledged. Continuing."
 
     # ── Tool warnings ────────────────────────────────────────────────
     # Variables: {building}, {drain}, {balance}
@@ -285,9 +205,6 @@ class PromptsConfig(BaseModel):
     # Variables: {ticks}, {seconds}
     move_eta: str = "Units moving. Slowest arrives in ~{ticks} ticks (~{seconds}s)."
 
-    # ── Compression ──────────────────────────────────────────────────
-    compression: CompressionConfig = Field(default_factory=CompressionConfig)
-
     # ── Alerts ───────────────────────────────────────────────────────
     alerts: AlertPromptsConfig = Field(default_factory=AlertPromptsConfig)
 
@@ -302,8 +219,6 @@ class OpenRARLConfig(BaseModel):
     reward_vector: RewardVectorConfig = Field(default_factory=RewardVectorConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     alerts: AlertsConfig = Field(default_factory=AlertsConfig)
-    llm: LLMConfig = Field(default_factory=LLMConfig)
-    agent: AgentConfig = Field(default_factory=AgentConfig)
     prompts: PromptsConfig = Field(default_factory=PromptsConfig)
 
     @model_validator(mode="after")
@@ -311,15 +226,6 @@ class OpenRARLConfig(BaseModel):
         """Auto-disable planning tools when planning is disabled."""
         if not self.planning.enabled:
             self.tools.categories.planning = False
-        return self
-
-    @model_validator(mode="after")
-    def migrate_system_prompt(self) -> "OpenRARLConfig":
-        """Backward compat: copy agent.system_prompt* to prompts.* if prompts.* empty."""
-        if not self.prompts.system_prompt and self.agent.system_prompt:
-            self.prompts.system_prompt = self.agent.system_prompt
-        if not self.prompts.system_prompt_file and self.agent.system_prompt_file:
-            self.prompts.system_prompt_file = self.agent.system_prompt_file
         return self
 
 
@@ -394,7 +300,6 @@ TOOL_CATEGORIES: dict[str, str] = {
 
 # ── Env Var Mapping ───────────────────────────────────────────────────
 
-# Ordered so that more-specific vars (LLM_*) overwrite less-specific (OPENROUTER_*)
 _ENV_VAR_MAP: list[tuple[str, str]] = [
     # game
     ("OPENRA_PATH", "game.openra_path"),
@@ -406,26 +311,6 @@ _ENV_VAR_MAP: list[tuple[str, str]] = [
     ("PLANNING_ENABLED", "planning.enabled"),
     ("PLANNING_MAX_TURNS", "planning.max_turns"),
     ("PLANNING_MAX_TIME", "planning.max_time_s"),
-    # llm — legacy OpenRouter names first, then generic LLM_ names (override)
-    ("OPENROUTER_API_KEY", "llm.api_key"),
-    ("OPENROUTER_MODEL", "llm.model"),
-    ("LLM_BASE_URL", "llm.base_url"),
-    ("LLM_API_KEY", "llm.api_key"),
-    ("LLM_MODEL", "llm.model"),
-    # agent
-    ("OPENRA_URL", "agent.server_url"),
-    ("MAX_TIME", "agent.max_time_s"),
-    ("LLM_AGENT_LOG", "agent.log_file"),
-    ("AGENT_NAME", "agent.agent_name"),
-    ("AGENT_TYPE", "agent.agent_type"),
-    ("AGENT_URL", "agent.agent_url"),
-    ("BENCH_UPLOAD", "agent.bench_upload"),
-    ("BENCH_URL", "agent.bench_url"),
-    ("HF_TOKEN", "agent.hf_token"),
-    ("SYSTEM_PROMPT_FILE", "agent.system_prompt_file"),
-    # prompts
-    ("SYSTEM_PROMPT_FILE", "prompts.system_prompt_file"),  # also maps to prompts.*
-    ("PROMPTS_FILE", "prompts.prompts_file"),
 ]
 
 
@@ -482,20 +367,15 @@ def should_register_tool(tool_name: str, tools_config: ToolsConfig) -> bool:
 
 def load_config(
     config_path: Optional[str] = None,
-    cli_overrides: Optional[dict] = None,
     **overrides: object,
 ) -> OpenRARLConfig:
-    """Load configuration with precedence: CLI > env vars > overrides > file > defaults.
+    """Load configuration with precedence: env vars > overrides > file > defaults.
 
     Parameters
     ----------
     config_path:
         Explicit path to a YAML config file. When ``None``, searches for
         ``config.yaml`` in the current working directory and the project root.
-    cli_overrides:
-        Dict of overrides from explicit CLI flags. Applied last (highest
-        priority), beating even environment variables. Use this for values
-        the user typed on the command line.
     **overrides:
         Keyword arguments that are deep-merged on top of the file values.
         Keys should be top-level section names (e.g. ``game={...}``).
@@ -519,11 +399,7 @@ def load_config(
         if value is not None:
             _set_nested(config_dict, dotted_path, _coerce_value(value))
 
-    # 4. Apply CLI overrides (highest priority — explicit user intent)
-    if cli_overrides:
-        _deep_merge(config_dict, cli_overrides)
-
-    # 5. Validate and return
+    # 4. Validate and return
     return OpenRARLConfig(**config_dict)
 
 

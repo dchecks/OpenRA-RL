@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -52,32 +51,6 @@ def _json_dump(path: Path, data: dict[str, Any]) -> None:
 
 def _json_load(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _redact_sensitive(data: Any) -> Any:
-    if isinstance(data, dict):
-        redacted = {}
-        for key, value in data.items():
-            key_lower = key.lower()
-            if key_lower in {"api_key", "hf_token", "authorization"}:
-                redacted[key] = "***"
-            else:
-                redacted[key] = _redact_sensitive(value)
-        return redacted
-    if isinstance(data, list):
-        return [_redact_sensitive(item) for item in data]
-    return data
-
-
-def sanitize_config_snapshot(config: Any) -> dict[str, Any]:
-    """Return a JSON-safe, secret-redacted config snapshot."""
-    if hasattr(config, "model_dump"):
-        raw = config.model_dump()
-    elif isinstance(config, dict):
-        raw = deepcopy(config)
-    else:
-        raw = deepcopy(vars(config))
-    return _redact_sensitive(raw)
 
 
 def new_run_id(prefix: str = "run") -> str:

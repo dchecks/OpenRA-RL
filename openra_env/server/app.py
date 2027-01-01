@@ -93,17 +93,6 @@ def _ensure_daemon_started() -> None:
     print(f"Game daemon launched on port {port}")
 
 
-def _internal_base_url() -> str:
-    override = os.getenv("OPENRA_INTERNAL_BASE_URL")
-    if override:
-        return override.rstrip("/")
-
-    # Internal localhost calls usually bypass any external reverse-proxy prefix.
-    # Use the root path only when deployment explicitly requires it.
-    root_path = os.getenv("OPENRA_ROOT_PATH", "").rstrip("/")
-    return f"http://localhost:8000{root_path}"
-
-
 def _env_factory():
     _ensure_daemon_started()
     return OpenRAEnvironment(
