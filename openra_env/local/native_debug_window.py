@@ -32,6 +32,7 @@ class NativeDebugWindow:
         self.url = url
         self.game_pid = game_pid
         self.window = None
+        self.target = None
         self.delegate = DebugWindowDelegate.alloc().init()
 
     def game_window_center(self) -> tuple[float, float] | None:
@@ -59,7 +60,8 @@ class NativeDebugWindow:
         app = AppKit.NSApplication.sharedApplication()
         app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
 
-        visible = self.target_screen().visibleFrame()
+        self.target = self.target_screen()
+        visible = self.target.visibleFrame()
         rect = Foundation.NSMakeRect(
             visible.origin.x + (visible.size.width - WINDOW_WIDTH) / 2,
             visible.origin.y + (visible.size.height - WINDOW_HEIGHT) / 2,
@@ -74,8 +76,16 @@ class NativeDebugWindow:
         web_view = WebKit.WKWebView.alloc().initWithFrame_configuration_(rect, WebKit.WKWebViewConfiguration.alloc().init())
         web_view.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(self.url)))
         self.window.setContentView_(web_view)
+        self.window.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces)
         self.window.orderFrontRegardless()
         logger.info(f"Debug window shown without taking focus at x={rect.origin.x:.0f} y={rect.origin.y:.0f}")
+        AppHelper.callLater(1.0, self.report_placement)
+
+    def report_placement(self):
+        frame = self.window.frame()
+        centre = Foundation.NSMakePoint(frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height / 2)
+        on_target = Foundation.NSPointInRect(centre, self.target.frame())
+        logger.info(f"Debug window placement on_target_screen={on_target} x={frame.origin.x:.0f} y={frame.origin.y:.0f}")
 
     def close(self):
         AppHelper.callAfter(self.window.close)
