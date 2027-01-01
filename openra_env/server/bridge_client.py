@@ -17,7 +17,7 @@ from typing import Optional
 
 import grpc
 
-from openra_env.game_data import WATER_BUILDINGS
+from openra_env.game_data import RA_FACTIONS, WATER_BUILDINGS
 from openra_env.generated import rl_bridge_pb2, rl_bridge_pb2_grpc
 
 logger = logging.getLogger(__name__)
@@ -341,7 +341,7 @@ def observation_to_dict(obs: rl_bridge_pb2.GameObservation) -> dict:
         "interrupt_reason": obs.interrupt_reason,
         "actual_ticks_advanced": obs.actual_ticks_advanced,
         "players": [
-            {"name": p.name, "internal_name": p.internal_name, "team": p.team, "faction": p.faction, "relationship": p.relationship, "is_bot": p.is_bot}
+            {"name": p.name, "internal_name": p.internal_name, "team": p.team, "faction": p.faction, "side": RA_FACTIONS.get(p.faction, {}).get("side", ""), "relationship": p.relationship, "is_bot": p.is_bot}
             for p in obs.players
         ],
     }

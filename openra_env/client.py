@@ -19,6 +19,7 @@ from openra_env.models import (
     OpenRAAction,
     OpenRAObservation,
     OpenRAState,
+    PlayerInfoModel,
     ProductionInfoModel,
     UnitInfoModel,
 )
@@ -95,6 +96,7 @@ class OpenRAEnv(EnvClient[OpenRAAction, OpenRAObservation, OpenRAState]):
             visible_enemy_buildings=[BuildingInfoModel(**b) for b in obs_data.get("visible_enemy_buildings", [])],
             map_info=MapInfoModel(**obs_data.get("map_info", {})),
             available_production=obs_data.get("available_production", []),
+            players=[PlayerInfoModel(**p) for p in obs_data.get("players", [])],
             done=obs_data.get("done", False),
             reward=obs_data.get("reward"),
             result=obs_data.get("result", ""),

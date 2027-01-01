@@ -4,8 +4,11 @@ import base64
 import struct
 from unittest.mock import MagicMock, patch
 
+from openenv.core.env_server.serialization import serialize_observation
+
+from openra_env.client import OpenRAEnv
 from openra_env.generated import rl_bridge_pb2
-from openra_env.models import ActionType, CommandModel
+from openra_env.models import ActionType, CommandModel, PlayerInfoModel
 from openra_env.server.attached_environment import AttachedOpenRAEnvironment
 
 
@@ -45,6 +48,20 @@ def test_reset_attaches_to_the_bots_session_without_launching_openra(MockBridge,
     env._bridge.wait_for_ready.assert_called_once()
     env._process.launch.assert_not_called()
     env._process.kill.assert_not_called()
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_bot_observation_carries_players_with_their_side(MockBridge, MockProcess):
+    # Requirement: the observation a lobby bot receives lists the players; its own faction has a side, an enemy still on the random placeholder has none.
+    env = _attached_env()
+
+    result = OpenRAEnv(base_url="http://localhost:8000")._parse_result(serialize_observation(env.reset()))
+
+    assert result.observation.players == [
+        PlayerInfoModel(name="LLM (test-model)", internal_name="Multi1", team=0, faction="england", side="allied", relationship="self", is_bot=True),
+        PlayerInfoModel(name="Normal AI", internal_name="Multi0", team=0, faction="Random", side="", relationship="enemy", is_bot=True),
+    ]
 
 
 @patch("openra_env.server.openra_environment.OpenRAProcessManager")

@@ -12,6 +12,7 @@ from openra_env.models import (
     OpenRAAction,
     OpenRAObservation,
     OpenRAState,
+    PlayerInfoModel,
     ProductionInfoModel,
     UnitInfoModel,
 )
@@ -282,6 +283,12 @@ class TestOpenRAObservation:
         assert restored.tick == 100
         assert restored.economy.cash == 3000
         assert len(restored.units) == 1
+
+    def test_observation_carries_players(self):
+        # Requirement: bots see every player with name, team, faction, side, relationship and whether it is an AI.
+        player = PlayerInfoModel(name="Normal AI", internal_name="Multi1", team=2, faction="england", side="allied", relationship="enemy", is_bot=True)
+        restored = OpenRAObservation(**OpenRAObservation(players=[player]).model_dump())
+        assert restored.players == [player]
 
 
 class TestOpenRAState:

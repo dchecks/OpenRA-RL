@@ -165,6 +165,16 @@ class MapInfoModel(Action):
     water_cells: int = Field(default=0, description="Number of water terrain cells")
 
 
+class PlayerInfoModel(Action):
+    name: str = Field(default="", description="Player display name")
+    internal_name: str = Field(default="", description="Player internal name, matches actor owner")
+    team: int = Field(default=0, description="Lobby team (0 = no team)")
+    faction: str = Field(default="", description="Real faction for self and allies; for enemies the lobby pick until one of their actors is seen")
+    side: str = Field(default="", description="Side of the faction ('allied' or 'soviet'), empty while the faction is unknown")
+    relationship: str = Field(default="", description="'self', 'ally', 'enemy' or 'neutral'")
+    is_bot: bool = Field(default=False, description="Whether the player is an AI")
+
+
 class OpenRAObservation(Observation):
     """Observation returned from the OpenRA environment each step.
 
@@ -185,6 +195,7 @@ class OpenRAObservation(Observation):
     available_production: List[str] = Field(
         default_factory=list, description="Actor types available for production"
     )
+    players: List[PlayerInfoModel] = Field(default_factory=list, description="Players in the game")
     result: str = Field(default="", description="Game result: 'win', 'lose', 'draw', or ''")
 
     # Spatial map tensor (base64-encoded float32 array for JSON transport)

@@ -266,6 +266,21 @@ class TestObservationToDict:
         d = observation_to_dict(obs)
         assert d["available_production"] == ["e1", "e3", "1tnk"]
 
+    def test_players_carry_the_side_of_a_known_faction(self):
+        # Requirement: a player whose faction is known gets that faction's side.
+        obs = self._make_observation()
+        obs.players.add(name="Bot", internal_name="Multi0", team=1, faction="ukraine", relationship="self", is_bot=True)
+        d = observation_to_dict(obs)
+        assert d["players"] == [{"name": "Bot", "internal_name": "Multi0", "team": 1, "faction": "ukraine", "side": "soviet", "relationship": "self", "is_bot": True}]
+
+    def test_players_with_a_random_placeholder_have_no_side(self):
+        # Requirement: while an enemy's faction is still the random placeholder, its side is unknown (empty).
+        obs = self._make_observation()
+        obs.players.add(faction="Random", relationship="enemy")
+        obs.players.add(faction="RandomAllies", relationship="enemy")
+        d = observation_to_dict(obs)
+        assert [p["side"] for p in d["players"]] == ["", ""]
+
     def test_empty_observation(self):
         obs = self._make_observation()
         d = observation_to_dict(obs)

@@ -42,6 +42,7 @@ from openra_env.models import (
     OpenRAAction,
     OpenRAObservation,
     OpenRAState,
+    PlayerInfoModel,
     ProductionInfoModel,
     UnitInfoModel,
 )
@@ -3227,6 +3228,7 @@ class OpenRAEnvironment(MCPEnvironment):
             visible_enemy_buildings=[BuildingInfoModel(**b) for b in obs_dict.get("visible_enemy_buildings", [])],
             map_info=MapInfoModel(**obs_dict["map_info"]),
             available_production=obs_dict.get("available_production", []),
+            players=[PlayerInfoModel(**p) for p in obs_dict.get("players", [])],
             done=obs_dict["done"],
             reward=reward,
             result=obs_dict.get("result", ""),
