@@ -14,6 +14,7 @@ service RLBridge {
 
   // Unary: query current game state on demand.
   rpc GetState(StateRequest) returns (GameState);
+  rpc Observe(StateRequest) returns (GameObservation);
 
   // Unary: advance N ticks with optional commands, return observation.
   // Bypasses streaming — works reliably on all platforms.
@@ -63,6 +64,17 @@ message GameObservation {
   bool interrupted = 18;           // true if advance ended early due to interrupt
   string interrupt_reason = 19;    // signal name (e.g. "enemy_spotted")
   int32 actual_ticks_advanced = 20; // ticks actually advanced (may be < requested)
+
+  repeated RlPlayerInfo players = 21;
+}
+
+message RlPlayerInfo {
+  string name = 1;
+  int32 team = 2;
+  string faction = 3;
+  string relationship = 4;
+  bool is_bot = 5;
+  string internal_name = 6;
 }
 
 message RlEconomy {

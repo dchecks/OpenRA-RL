@@ -135,6 +135,12 @@ class BridgeClient:
         request = rl_bridge_pb2.StateRequest(session_id=self.session_id)
         return self._stub.GetState(request, timeout=self.timeout_s)
 
+    def observe(self) -> rl_bridge_pb2.GameObservation:
+        if not self._connected or self._stub is None:
+            raise RuntimeError("Not connected. Call connect() first.")
+        request = rl_bridge_pb2.StateRequest(session_id=self.session_id)
+        return self._stub.Observe(request, timeout=self.timeout_s)
+
     def create_session(self, map_name: str, bots: str, seed: int = 0) -> str:
         """Create a new game session (multi-session mode).
 
@@ -332,6 +338,10 @@ def observation_to_dict(obs: rl_bridge_pb2.GameObservation) -> dict:
         "interrupted": obs.interrupted,
         "interrupt_reason": obs.interrupt_reason,
         "actual_ticks_advanced": obs.actual_ticks_advanced,
+        "players": [
+            {"name": p.name, "internal_name": p.internal_name, "team": p.team, "faction": p.faction, "relationship": p.relationship, "is_bot": p.is_bot}
+            for p in obs.players
+        ],
     }
 
 

@@ -2,15 +2,30 @@
 
 from unittest.mock import MagicMock, patch
 
+from openra_env.generated import rl_bridge_pb2
 from openra_env.models import ActionType, CommandModel
 from openra_env.server.attached_environment import AttachedOpenRAEnvironment
 
 
-def _attached_env(session_id="abc123"):
+def _first_look(visible_enemy_building=False):
+    obs = rl_bridge_pb2.GameObservation(tick=1)
+    obs.map_info.width = 64
+    obs.map_info.height = 64
+    obs.map_info.map_name = "Test Map"
+    obs.units.add(actor_id=120, type="mcv", cell_x=10, cell_y=12, owner="Multi1")
+    obs.players.add(name="LLM (test-model)", internal_name="Multi1", team=0, faction="england", relationship="self", is_bot=True)
+    obs.players.add(name="Normal AI", internal_name="Multi0", team=0, faction="Random", relationship="enemy", is_bot=True)
+    if visible_enemy_building:
+        obs.visible_enemy_buildings.add(actor_id=300, type="fact", cell_x=50, cell_y=52, owner="Multi0")
+    return obs
+
+
+def _attached_env(session_id="abc123", visible_enemy_building=False):
     env = AttachedOpenRAEnvironment(session_id)
     env._bridge = MagicMock()
     env._bridge.wait_for_ready = MagicMock(return_value=True)
     env._bridge.get_state = MagicMock(return_value=MagicMock(tick=0, player_faction="england", enemy_faction="russia"))
+    env._bridge.observe = MagicMock(return_value=_first_look(visible_enemy_building))
     env._process = MagicMock()
     return env
 
@@ -23,7 +38,7 @@ def test_reset_attaches_to_the_bots_session_without_launching_openra(MockBridge,
 
     obs = env.reset()
 
-    assert obs.tick == 0
+    assert obs.tick == 1
     assert env._bridge.session_id == "abc123"
     env._bridge.wait_for_ready.assert_called_once()
     env._process.launch.assert_not_called()
@@ -65,8 +80,8 @@ def _scripted_execute(env, observations):
 
 @patch("openra_env.server.openra_environment.OpenRAProcessManager")
 @patch("openra_env.server.openra_environment.BridgeClient")
-def test_planning_starts_with_the_opening_while_the_game_runs(MockBridge, MockProcess):
-    # Requirement: lobby games never pause for the LLM, so it deploys its MCV and queues the first power plant, then plans while they build.
+def test_game_starts_with_the_opening_once_planning_ends(MockBridge, MockProcess):
+    # Requirement: the LLM plans while the game is held on the Preparing bots screen; the moment the game starts it deploys its MCV and queues the first power plant.
     env = _attached_env()
     sent = _scripted_execute(env, [
         {"tick": 1, "units": [{"type": "mcv", "actor_id": 120}], "buildings": []},
@@ -75,7 +90,7 @@ def test_planning_starts_with_the_opening_while_the_game_runs(MockBridge, MockPr
         {"tick": 4, "units": [], "buildings": [{"type": "fact"}]},
     ])
 
-    env._before_planning()
+    env._after_planning()
 
     assert sent[1] == [(ActionType.DEPLOY, 120, CommandModel(action=ActionType.DEPLOY).item_type)]
     assert sent[-1][0][0] == ActionType.BUILD and sent[-1][0][2] == "powr"
@@ -89,7 +104,36 @@ def test_opening_is_skipped_when_there_is_no_mcv(MockBridge, MockProcess):
     env = _attached_env()
     sent = _scripted_execute(env, [{"tick": 1, "units": [], "buildings": [{"type": "fact"}]}])
 
-    env._before_planning()
+    env._after_planning()
 
     assert sent == [[]]
     assert env._pending_placements == {}
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_briefing_under_fog_gives_the_player_list_but_no_enemy_positions(MockBridge, MockProcess):
+    # Requirement: the LLM is only told what any player could discern: who is playing (lobby info), its own start and the map; under fog, nothing about where others are.
+    env = _attached_env()
+    env.reset()
+
+    briefing = env._briefing()
+
+    assert "Map: Test Map, 64x64 cells" in briefing
+    assert "mcv at (10,12)" in briefing
+    assert "- LLM (test-model) (you): team none, faction england" in briefing
+    assert "- Normal AI: enemy, team none, faction Random, AI" in briefing
+    assert "You cannot see any other player's units or buildings yet." in briefing
+    assert "estimated" not in briefing.lower()
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_briefing_lists_what_it_can_see_of_each_player(MockBridge, MockProcess):
+    # Requirement: with no fog, the LLM is told where the other players are, attributed to the player who owns them.
+    env = _attached_env(visible_enemy_building=True)
+    env.reset()
+
+    briefing = env._briefing()
+
+    assert "- Normal AI: fact at (50,52)" in briefing

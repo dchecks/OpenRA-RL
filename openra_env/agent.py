@@ -802,6 +802,7 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
                     side=planning_data.get("your_side", "?"),
                     opponent_summary=opponent_summary,
                     planning_nudge=prompts.planning_nudge,
+                    briefing=planning_data.get("briefing", ""),
                 )
                 _append_traced_message(
                     messages,
@@ -837,6 +838,14 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
                         print(f"  [Planning] {assistant_msg['content'][:200]}")
 
                     tool_calls = assistant_msg.get("tool_calls", [])
+                    if not tool_calls and assistant_msg.get("content") and planning_turn + 1 >= max_planning_turns:
+                        result = await env.call_tool("end_planning_phase", strategy=assistant_msg["content"])
+                        planning_strategy = result.get("strategy", "")
+                        planning_done = True
+                        _trace_message(trace_messages, phase="planning", turn=planning_turn + 1, message={"role": "tool", "content": json.dumps(result)})
+                        if verbose:
+                            print(f"  [Planning] Turn budget used, reply taken as strategy: {planning_strategy[:150]}...")
+                        break
                     if not tool_calls:
                         _append_traced_message(
                             messages,

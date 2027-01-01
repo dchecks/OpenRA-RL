@@ -977,209 +977,7 @@ class OpenRAEnvironment(MCPEnvironment):
             """Analyze the map and produce a strategic summary: resource patch
             locations, water presence, passability overview, quadrant breakdown,
             and key terrain features. Essential for planning."""
-            env._refresh_obs()
-            obs = env._last_obs
-            if obs is None:
-                return {"error": "No observation available. Call reset first."}
-
-            map_info = obs.get("map_info", {})
-            w = map_info.get("width", 0)
-            h = map_info.get("height", 0)
-            channels = obs.get("spatial_channels", 0)
-            spatial = obs.get("spatial_map", "")
-
-            # Base/enemy position
-            buildings = obs.get("buildings", [])
-            units = obs.get("units", [])
-            all_pos = (
-                [(b["cell_x"], b["cell_y"]) for b in buildings]
-                + [(u["cell_x"], u["cell_y"]) for u in units]
-            )
-            if all_pos:
-                base_x = sum(p[0] for p in all_pos) // len(all_pos)
-                base_y = sum(p[1] for p in all_pos) // len(all_pos)
-            else:
-                base_x, base_y = w // 2, h // 2
-            enemy_x = max(2, min(w - 2, w - base_x))
-            enemy_y = max(2, min(h - 2, h - base_y))
-            distance = abs(enemy_x - base_x) + abs(enemy_y - base_y)
-
-            result = {
-                "map_name": map_info.get("map_name", "?"),
-                "width": w,
-                "height": h,
-                "base_position": {"x": base_x, "y": base_y},
-                "enemy_estimated_position": {"x": enemy_x, "y": enemy_y},
-                "base_to_enemy_distance": distance,
-            }
-
-            if not spatial or w == 0 or channels == 0:
-                result["note"] = "No spatial data available for detailed analysis"
-                return result
-
-            import base64
-            import struct
-
-            try:
-                raw = base64.b64decode(spatial)
-            except Exception:
-                result["note"] = "Failed to decode spatial data"
-                return result
-
-            total_cells = w * h
-            passable_count = 0
-            water_count = 0
-            explored_count = 0
-            visible_count = 0
-            resource_cells = []
-            half_w = w // 2
-            half_h = h // 2
-            quad_stats = {
-                "NW": {"passable": 0, "total": 0, "resources": 0, "explored": 0},
-                "NE": {"passable": 0, "total": 0, "resources": 0, "explored": 0},
-                "SW": {"passable": 0, "total": 0, "resources": 0, "explored": 0},
-                "SE": {"passable": 0, "total": 0, "resources": 0, "explored": 0},
-            }
-
-            for y in range(h):
-                for x in range(w):
-                    base_idx = (y * w + x) * channels
-                    try:
-                        passable = struct.unpack_from("f", raw, (base_idx + 3) * 4)[0]
-                        resource = struct.unpack_from("f", raw, (base_idx + 2) * 4)[0]
-                        fog = struct.unpack_from("f", raw, (base_idx + 4) * 4)[0]
-                    except struct.error:
-                        continue
-
-                    # Determine quadrant
-                    quad = ("N" if y < half_h else "S") + ("W" if x < half_w else "E")
-                    quad_stats[quad]["total"] += 1
-
-                    if passable > 0.5:
-                        passable_count += 1
-                        quad_stats[quad]["passable"] += 1
-                    else:
-                        water_count += 1
-
-                    if resource > 0:
-                        resource_cells.append((x, y, resource))
-                        quad_stats[quad]["resources"] += 1
-
-                    # Fog of war: 0.0=shroud, 0.5=fog(explored), 1.0=visible
-                    if fog > 0.25:
-                        explored_count += 1
-                        quad_stats[quad]["explored"] += 1
-                    if fog > 0.75:
-                        visible_count += 1
-
-            # Exploration
-            explored_pct = round(100 * explored_count / max(total_cells, 1), 1)
-            visible_pct = round(100 * visible_count / max(total_cells, 1), 1)
-            result["exploration"] = {
-                "explored_percent": explored_pct,
-                "unexplored_percent": round(100 - explored_pct, 1),
-                "visible_percent": visible_pct,
-            }
-
-            # Passability
-            passable_ratio = passable_count / max(total_cells, 1)
-            result["passable_ratio"] = round(passable_ratio, 2)
-            result["has_water"] = water_count > (total_cells * 0.02)
-
-            # Map type
-            water_ratio = water_count / max(total_cells, 1)
-            if water_ratio > 0.4:
-                map_type = "island/naval"
-            elif water_ratio > 0.1:
-                map_type = "mixed terrain"
-            elif passable_ratio > 0.8:
-                map_type = "open land"
-            else:
-                map_type = "confined terrain"
-            result["map_type"] = map_type
-
-            # Cluster resource cells into patches using simple grid-based grouping
-            patches = []
-            if resource_cells:
-                visited = set()
-                for rx, ry, rd in resource_cells:
-                    if (rx, ry) in visited:
-                        continue
-                    # BFS to find connected resource cells (8-connectivity, radius 3)
-                    cluster = []
-                    queue = [(rx, ry)]
-                    visited.add((rx, ry))
-                    while queue:
-                        cx, cy = queue.pop(0)
-                        # Find density for this cell
-                        cell_density = 0
-                        for rcx, rcy, rcd in resource_cells:
-                            if rcx == cx and rcy == cy:
-                                cell_density = rcd
-                                break
-                        cluster.append((cx, cy, cell_density))
-                        for dx in range(-3, 4):
-                            for dy in range(-3, 4):
-                                nx, ny = cx + dx, cy + dy
-                                if (nx, ny) not in visited:
-                                    for rcx, rcy, rcd in resource_cells:
-                                        if rcx == nx and rcy == ny:
-                                            visited.add((nx, ny))
-                                            queue.append((nx, ny))
-                                            break
-
-                    if len(cluster) >= 2:  # Only report meaningful patches
-                        cx = sum(c[0] for c in cluster) // len(cluster)
-                        cy = sum(c[1] for c in cluster) // len(cluster)
-                        total_density = sum(c[2] for c in cluster)
-                        near_base = abs(cx - base_x) + abs(cy - base_y) < distance // 3
-                        patches.append({
-                            "center_x": cx,
-                            "center_y": cy,
-                            "cells": len(cluster),
-                            "total_density": round(total_density, 1),
-                            "near_base": near_base,
-                        })
-
-            # Sort patches: nearest to base first
-            patches.sort(key=lambda p: abs(p["center_x"] - base_x) + abs(p["center_y"] - base_y))
-            result["resource_patches"] = patches[:10]  # Cap at 10
-
-            # Quadrant summary
-            quadrant_summary = {}
-            for quad, stats in quad_stats.items():
-                total = max(stats["total"], 1)
-                note = ""
-                if quad == ("N" if base_y < half_h else "S") + ("W" if base_x < half_w else "E"):
-                    note = "your base area"
-                elif quad == ("N" if enemy_y < half_h else "S") + ("W" if enemy_x < half_w else "E"):
-                    note = "enemy base area"
-                quadrant_summary[quad] = {
-                    "passable_ratio": round(stats["passable"] / total, 2),
-                    "resource_cells": stats["resources"],
-                    "explored_percent": round(100 * stats["explored"] / total, 1),
-                    "note": note,
-                }
-            result["quadrant_summary"] = quadrant_summary
-
-            # Strategic notes
-            notes = []
-            if result["has_water"]:
-                notes.append("Naval buildings possible — water detected on map")
-            else:
-                notes.append("Land-only map — skip naval buildings (spen/syrd)")
-            if patches:
-                nearest = patches[0]
-                dist_to_ore = abs(nearest["center_x"] - base_x) + abs(nearest["center_y"] - base_y)
-                notes.append(f"Nearest ore patch at ({nearest['center_x']},{nearest['center_y']}), "
-                           f"{dist_to_ore} cells from base, {nearest['cells']} resource cells")
-            if distance < 40:
-                notes.append("Short distance to enemy — expect early aggression, prioritize defense")
-            elif distance > 100:
-                notes.append("Long distance to enemy — time to build economy before attacking")
-            result["strategic_notes"] = notes
-
-            return result
+            return env._map_analysis()
 
         @configurable_tool
         def batch_lookup(queries: list[dict]) -> dict:
@@ -1259,7 +1057,6 @@ class OpenRAEnvironment(MCPEnvironment):
                     "turns_remaining": max(0, env._planning_max_turns - env._planning_turns_used),
                 }
 
-            env._before_planning()
             env._planning_active = True
             env._planning_start_time = time.time()
             env._planning_turns_used = 0
@@ -1351,6 +1148,7 @@ class OpenRAEnvironment(MCPEnvironment):
                     "outcome": "Win (+1.0) or lose (-1.0)",
                 },
                 "instructions": env._app_config.prompts.planning_instructions,
+                **env._planning_extras(),
             }
 
         @configurable_tool
@@ -1387,6 +1185,7 @@ class OpenRAEnvironment(MCPEnvironment):
             except (AttributeError, RuntimeError) as e:
                 logger.debug(f"Could not start game in end_planning_phase: {e}")
 
+            env._after_planning()
             obs = env._last_obs or {}
 
             return {
@@ -3137,8 +2936,216 @@ class OpenRAEnvironment(MCPEnvironment):
 
         return self._build_observation(self._last_obs, reward, reward_vec)
 
-    def _before_planning(self):
-        logger.debug("Planning starts with no opening moves")
+    def _map_analysis(self) -> dict:
+        self._refresh_obs()
+        obs = self._last_obs
+        if obs is None:
+            return {"error": "No observation available. Call reset first."}
+
+        map_info = obs.get("map_info", {})
+        w = map_info.get("width", 0)
+        h = map_info.get("height", 0)
+        channels = obs.get("spatial_channels", 0)
+        spatial = obs.get("spatial_map", "")
+
+        # Base/enemy position
+        buildings = obs.get("buildings", [])
+        units = obs.get("units", [])
+        all_pos = (
+            [(b["cell_x"], b["cell_y"]) for b in buildings]
+            + [(u["cell_x"], u["cell_y"]) for u in units]
+        )
+        if all_pos:
+            base_x = sum(p[0] for p in all_pos) // len(all_pos)
+            base_y = sum(p[1] for p in all_pos) // len(all_pos)
+        else:
+            base_x, base_y = w // 2, h // 2
+        enemy_x = max(2, min(w - 2, w - base_x))
+        enemy_y = max(2, min(h - 2, h - base_y))
+        distance = abs(enemy_x - base_x) + abs(enemy_y - base_y)
+
+        result = {
+            "map_name": map_info.get("map_name", "?"),
+            "width": w,
+            "height": h,
+            "base_position": {"x": base_x, "y": base_y},
+            "enemy_estimated_position": {"x": enemy_x, "y": enemy_y},
+            "base_to_enemy_distance": distance,
+        }
+
+        if not spatial or w == 0 or channels == 0:
+            result["note"] = "No spatial data available for detailed analysis"
+            return result
+
+        import base64
+        import struct
+
+        try:
+            raw = base64.b64decode(spatial)
+        except Exception:
+            result["note"] = "Failed to decode spatial data"
+            return result
+
+        total_cells = w * h
+        passable_count = 0
+        water_count = 0
+        explored_count = 0
+        visible_count = 0
+        resource_cells = []
+        half_w = w // 2
+        half_h = h // 2
+        quad_stats = {
+            "NW": {"passable": 0, "total": 0, "resources": 0, "explored": 0},
+            "NE": {"passable": 0, "total": 0, "resources": 0, "explored": 0},
+            "SW": {"passable": 0, "total": 0, "resources": 0, "explored": 0},
+            "SE": {"passable": 0, "total": 0, "resources": 0, "explored": 0},
+        }
+
+        for y in range(h):
+            for x in range(w):
+                base_idx = (y * w + x) * channels
+                try:
+                    passable = struct.unpack_from("f", raw, (base_idx + 3) * 4)[0]
+                    resource = struct.unpack_from("f", raw, (base_idx + 2) * 4)[0]
+                    fog = struct.unpack_from("f", raw, (base_idx + 4) * 4)[0]
+                except struct.error:
+                    continue
+
+                # Determine quadrant
+                quad = ("N" if y < half_h else "S") + ("W" if x < half_w else "E")
+                quad_stats[quad]["total"] += 1
+
+                if passable > 0.5:
+                    passable_count += 1
+                    quad_stats[quad]["passable"] += 1
+                else:
+                    water_count += 1
+
+                if resource > 0:
+                    resource_cells.append((x, y, resource))
+                    quad_stats[quad]["resources"] += 1
+
+                # Fog of war: 0.0=shroud, 0.5=fog(explored), 1.0=visible
+                if fog > 0.25:
+                    explored_count += 1
+                    quad_stats[quad]["explored"] += 1
+                if fog > 0.75:
+                    visible_count += 1
+
+        # Exploration
+        explored_pct = round(100 * explored_count / max(total_cells, 1), 1)
+        visible_pct = round(100 * visible_count / max(total_cells, 1), 1)
+        result["exploration"] = {
+            "explored_percent": explored_pct,
+            "unexplored_percent": round(100 - explored_pct, 1),
+            "visible_percent": visible_pct,
+        }
+
+        # Passability
+        passable_ratio = passable_count / max(total_cells, 1)
+        result["passable_ratio"] = round(passable_ratio, 2)
+        result["has_water"] = water_count > (total_cells * 0.02)
+
+        # Map type
+        water_ratio = water_count / max(total_cells, 1)
+        if water_ratio > 0.4:
+            map_type = "island/naval"
+        elif water_ratio > 0.1:
+            map_type = "mixed terrain"
+        elif passable_ratio > 0.8:
+            map_type = "open land"
+        else:
+            map_type = "confined terrain"
+        result["map_type"] = map_type
+
+        # Cluster resource cells into patches using simple grid-based grouping
+        patches = []
+        if resource_cells:
+            visited = set()
+            for rx, ry, rd in resource_cells:
+                if (rx, ry) in visited:
+                    continue
+                # BFS to find connected resource cells (8-connectivity, radius 3)
+                cluster = []
+                queue = [(rx, ry)]
+                visited.add((rx, ry))
+                while queue:
+                    cx, cy = queue.pop(0)
+                    # Find density for this cell
+                    cell_density = 0
+                    for rcx, rcy, rcd in resource_cells:
+                        if rcx == cx and rcy == cy:
+                            cell_density = rcd
+                            break
+                    cluster.append((cx, cy, cell_density))
+                    for dx in range(-3, 4):
+                        for dy in range(-3, 4):
+                            nx, ny = cx + dx, cy + dy
+                            if (nx, ny) not in visited:
+                                for rcx, rcy, rcd in resource_cells:
+                                    if rcx == nx and rcy == ny:
+                                        visited.add((nx, ny))
+                                        queue.append((nx, ny))
+                                        break
+
+                if len(cluster) >= 2:  # Only report meaningful patches
+                    cx = sum(c[0] for c in cluster) // len(cluster)
+                    cy = sum(c[1] for c in cluster) // len(cluster)
+                    total_density = sum(c[2] for c in cluster)
+                    near_base = abs(cx - base_x) + abs(cy - base_y) < distance // 3
+                    patches.append({
+                        "center_x": cx,
+                        "center_y": cy,
+                        "cells": len(cluster),
+                        "total_density": round(total_density, 1),
+                        "near_base": near_base,
+                    })
+
+        # Sort patches: nearest to base first
+        patches.sort(key=lambda p: abs(p["center_x"] - base_x) + abs(p["center_y"] - base_y))
+        result["resource_patches"] = patches[:10]  # Cap at 10
+
+        # Quadrant summary
+        quadrant_summary = {}
+        for quad, stats in quad_stats.items():
+            total = max(stats["total"], 1)
+            note = ""
+            if quad == ("N" if base_y < half_h else "S") + ("W" if base_x < half_w else "E"):
+                note = "your base area"
+            elif quad == ("N" if enemy_y < half_h else "S") + ("W" if enemy_x < half_w else "E"):
+                note = "enemy base area"
+            quadrant_summary[quad] = {
+                "passable_ratio": round(stats["passable"] / total, 2),
+                "resource_cells": stats["resources"],
+                "explored_percent": round(100 * stats["explored"] / total, 1),
+                "note": note,
+            }
+        result["quadrant_summary"] = quadrant_summary
+
+        # Strategic notes
+        notes = []
+        if result["has_water"]:
+            notes.append("Naval buildings possible — water detected on map")
+        else:
+            notes.append("Land-only map — skip naval buildings (spen/syrd)")
+        if patches:
+            nearest = patches[0]
+            dist_to_ore = abs(nearest["center_x"] - base_x) + abs(nearest["center_y"] - base_y)
+            notes.append(f"Nearest ore patch at ({nearest['center_x']},{nearest['center_y']}), "
+                       f"{dist_to_ore} cells from base, {nearest['cells']} resource cells")
+        if distance < 40:
+            notes.append("Short distance to enemy — expect early aggression, prioritize defense")
+        elif distance > 100:
+            notes.append("Long distance to enemy — time to build economy before attacking")
+        result["strategic_notes"] = notes
+
+        return result
+
+    def _planning_extras(self) -> dict:
+        return {}
+
+    def _after_planning(self):
+        logger.debug("Game starts with no opening moves")
 
     def _queue_with_auto_placement(self, building_type: str, cell_x: int, cell_y: int) -> dict:
         result = self._execute_commands([CommandModel(action=ActionType.BUILD, item_type=building_type)])

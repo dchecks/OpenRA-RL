@@ -14,6 +14,12 @@ from openra_env.config import load_config
 logger = logging.getLogger(__name__)
 
 OLLAMA_KEEP_ALIVE = "1h"
+LOBBY_PLANNING_PROMPT = """The match has not started yet. Every player is waiting on the loading screen until you reply, so answer in one reply.
+
+{briefing}
+
+Decide your strategy for this match from who you are, the map and the players above. Reply with a single call to end_planning_phase(strategy=...) giving your build order, economy plan,
+army composition, and when and where you will attack. Do not call any other tool: the game starts as soon as you reply."""
 OLLAMA_START_WAIT_S = 30
 
 
@@ -71,7 +77,12 @@ class LLMBot(LobbyBot):
         DebugTelemetry.ensure_hub(os.getppid())
         telemetry = DebugTelemetry(session_id, self.lobby_name())
         telemetry.status(f"Agent starting with model {llm.get('model')}; full log at {telemetry.log_path}")
-        config = load_config(cli_overrides={"llm": llm, "agent": {"server_url": server_url, "bench_upload": False}})
+        config = load_config(cli_overrides={
+            "llm": llm,
+            "agent": {"server_url": server_url, "bench_upload": False},
+            "planning": {"max_turns": 1},
+            "prompts": {"planning_prompt": LOBBY_PLANNING_PROMPT},
+        })
         await run_agent(config, verbose=True, trace=TelemetryTrace(telemetry))
         telemetry.status("Agent finished")
         logger.info(f"{session_id}: LLMBot agent finished")
