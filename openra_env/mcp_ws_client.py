@@ -95,6 +95,11 @@ class OpenRAMCPClient:
         """Close the WebSocket connection."""
         if self._ws:
             try:
+                await self._ws.send(json.dumps({"type": "close"}))
+                await asyncio.wait_for(self._ws.wait_closed(), timeout=5.0)
+            except Exception:
+                pass
+            try:
                 await self._ws.close()
             except Exception:
                 pass
