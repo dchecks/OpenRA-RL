@@ -6,8 +6,8 @@ import pytest
 
 from openra_env.bots import LOBBY_BOTS, lobby_bot_classes, lobby_fluent, lobby_rules_yaml
 from openra_env.bots.base import LobbyBot, ObservationBot
-from openra_env.bots.infantry_push.bot import ScriptedBot
-from openra_env.bots.llm.bot import LLMBot
+from openra_env.bots.infantry_push.infantry_push import ScriptedBot
+from openra_env.bots.llm.llm import LLMBot
 from openra_env.models import OpenRAAction
 
 
@@ -81,10 +81,10 @@ async def test_observation_bot_steps_with_its_decisions_until_done():
 def test_llm_warm_up_loads_the_saved_ollama_model_and_keeps_it_loaded():
     # Requirement: placing the LLM bot in a lobby slot loads its Ollama model so the game doesn't wait for a cold start.
     config = {"provider": "ollama", "llm": {"base_url": "http://localhost:11434/v1/chat/completions", "model": "test-model"}}
-    with patch("openra_env.bots.llm.bot.load_saved_config", return_value=config), \
-            patch("openra_env.bots.llm.bot.httpx.get", return_value=MagicMock(status_code=200)), \
-            patch("openra_env.bots.llm.bot.httpx.post", return_value=MagicMock(status_code=200)) as post, \
-            patch("openra_env.bots.llm.bot.subprocess.run") as run:
+    with patch("openra_env.bots.llm.llm.load_saved_config", return_value=config), \
+            patch("openra_env.bots.llm.llm.httpx.get", return_value=MagicMock(status_code=200)), \
+            patch("openra_env.bots.llm.llm.httpx.post", return_value=MagicMock(status_code=200)) as post, \
+            patch("openra_env.bots.llm.llm.subprocess.run") as run:
         LLMBot.warm_up()
 
     post.assert_called_once()
@@ -95,8 +95,8 @@ def test_llm_warm_up_loads_the_saved_ollama_model_and_keeps_it_loaded():
 
 def test_llm_warm_up_does_nothing_for_hosted_providers():
     # Requirement: only a local Ollama model needs loading; hosted providers are left alone.
-    with patch("openra_env.bots.llm.bot.load_saved_config", return_value={"provider": "openrouter", "llm": {}}), \
-            patch("openra_env.bots.llm.bot.httpx.post") as post:
+    with patch("openra_env.bots.llm.llm.load_saved_config", return_value={"provider": "openrouter", "llm": {}}), \
+            patch("openra_env.bots.llm.llm.httpx.post") as post:
         LLMBot.warm_up()
 
     post.assert_not_called()
@@ -104,7 +104,7 @@ def test_llm_warm_up_does_nothing_for_hosted_providers():
 
 def test_lobby_game_starts_with_the_honest_briefing_not_the_guessing_one():
     # Requirement: at game start a lobby LLM gets its strategy and the lobby briefing (visible positions only), not the generic briefing with a guessed enemy position.
-    from openra_env.bots.llm.bot import LOBBY_GAME_START
+    from openra_env.bots.llm.llm import LOBBY_GAME_START
 
     message = LOBBY_GAME_START.format(strategy_section="\n\n## Strategy\nRush", briefing="Enemy likely near: (102, 37)", planning_briefing="Players in this game: Normal AI", barracks_type="tent", mcv_note="")
 
@@ -114,9 +114,10 @@ def test_lobby_game_starts_with_the_honest_briefing_not_the_guessing_one():
 
 
 def test_every_lobby_bot_lives_in_its_own_folder():
-    # Requirement: a bot is a folder under openra_env/bots/ holding its class; discovery finds it there with no other registration.
-    folders = [bot_class.__module__.split(".")[2] for bot_class in LOBBY_BOTS.values()]
+    # Requirement: a bot is a folder under openra_env/bots/ whose entry file is named after the folder; discovery loads only that file, with no other registration.
+    modules = [bot_class.__module__.split(".") for bot_class in LOBBY_BOTS.values()]
 
-    assert LOBBY_BOTS["scripted-agent"].__module__ == "openra_env.bots.infantry_push.bot"
-    assert LOBBY_BOTS["rl-agent"].__module__ == "openra_env.bots.llm.bot"
-    assert len(folders) == len(set(folders))
+    assert LOBBY_BOTS["scripted-agent"].__module__ == "openra_env.bots.infantry_push.infantry_push"
+    assert LOBBY_BOTS["rl-agent"].__module__ == "openra_env.bots.llm.llm"
+    assert all(len(parts) == 4 and parts[2] == parts[3] for parts in modules)
+    assert "openra_env.bots.llm.telemetry" not in {bot_class.__module__ for bot_class in LOBBY_BOTS.values()}

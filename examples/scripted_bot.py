@@ -18,7 +18,7 @@ import asyncio
 import base64
 import sys
 
-from openra_env.bots.infantry_push.bot import STANCE_NAMES, ScriptedBot
+from openra_env.bots.infantry_push.infantry_push import STANCE_NAMES, ScriptedBot
 from openra_env.client import OpenRAEnv
 from openra_env.models import OpenRAObservation
 

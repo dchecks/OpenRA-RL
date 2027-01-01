@@ -1,14 +1,18 @@
 import importlib
+import logging
 from pathlib import Path
 
 from openra_env.bots.base import LobbyBot
 
+logger = logging.getLogger(__name__)
+
 BOTS_DIR = Path(__file__).parent
 
 for bot_dir in sorted(path for path in BOTS_DIR.iterdir() if path.is_dir() and not path.name.startswith(("_", "."))):
-    for module_file in sorted(bot_dir.glob("*.py")):
-        if not module_file.name.startswith("_"):
-            importlib.import_module(f"{__name__}.{bot_dir.name}.{module_file.stem}")
+    if (bot_dir / f"{bot_dir.name}.py").is_file():
+        importlib.import_module(f"{__name__}.{bot_dir.name}.{bot_dir.name}")
+    else:
+        logger.debug(f"{bot_dir.name}: skipped reason=no_entry_file expected={bot_dir.name}.py")
 
 
 def lobby_bot_classes(base: type) -> list[type]:

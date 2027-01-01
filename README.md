@@ -164,7 +164,7 @@ When the game starts it pauses, the engine runs `.venv/bin/openra-rl attach <typ
 
 ### Adding a bot
 
-Each bot lives in its own folder under `openra_env/bots/` (for example `openra_env/bots/turtle/bot.py`), and everything the bot needs goes in that folder. The class is the only registration: it sets `lobby_type` and `lobby_name`; a bot without an LLM subclasses `ObservationBot` (listed under the Custom heading) and implements `decide(obs) -> OpenRAAction`, called once per game tick with the latest observation:
+Each bot lives in its own folder under `openra_env/bots/`, with its class in a file named after the folder (for example `openra_env/bots/turtle/turtle.py`). Only that file is loaded to find the bot; everything else the bot needs goes in the same folder and is loaded when the bot imports it. The class is the only registration: it sets `lobby_type` and `lobby_name`; a bot without an LLM subclasses `ObservationBot` (listed under the Custom heading) and implements `decide(obs) -> OpenRAAction`, called once per game tick with the latest observation:
 
 ```python
 from openra_env.bots.base import ObservationBot
