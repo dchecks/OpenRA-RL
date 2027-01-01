@@ -220,3 +220,19 @@ def test_planning_cannot_restart_once_the_game_has_started(MockBridge, MockProce
     assert result["planning_complete"] is True
     assert "error" in result
     assert env._planning_active is False
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_map_analysis_never_guesses_where_the_enemy_is(MockBridge, MockProcess):
+    # Requirement: the LLM only learns enemy positions it can see; the analysis drops the opposite-corner guess and notes built on it.
+    env = _attached_env()
+    spatial, channels = _spatial(10, 10, impassable_cells=10)
+    env._last_obs = {"map_info": {"width": 10, "height": 10, "map_name": "Land", "water_cells": 0}, "spatial_map": spatial, "spatial_channels": channels, "units": [], "buildings": []}
+
+    analysis = env._map_analysis()
+
+    assert "enemy_estimated_position" not in analysis
+    assert "base_to_enemy_distance" not in analysis
+    assert all(quadrant["note"] != "enemy base area" for quadrant in analysis["quadrant_summary"].values())
+    assert not any("enemy" in note.lower() for note in analysis["strategic_notes"])

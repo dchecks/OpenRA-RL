@@ -778,11 +778,13 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
 
         # ─── Pre-Game Planning Phase ──────────────────────────────────
         planning_strategy = ""
+        planning_briefing = ""
         planning_status = await env.call_tool("get_planning_status")
 
         if planning_status.get("planning_enabled", True) is not False:
             print("Starting pre-game planning phase...")
             planning_data = await env.call_tool("start_planning_phase")
+            planning_briefing = planning_data.get("briefing", "")
 
             if planning_data.get("planning_active"):
                 max_planning_turns = planning_data.get("max_turns", 10)
@@ -969,6 +971,7 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
                 "content": game_start_prompts.game_start.format(
                     strategy_section=strategy_section,
                     briefing=briefing,
+                    planning_briefing=planning_briefing,
                     barracks_type=barracks_type,
                     mcv_note=mcv_note,
                 ),

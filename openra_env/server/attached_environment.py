@@ -35,6 +35,16 @@ class AttachedOpenRAEnvironment(OpenRAEnvironment):
         logger.info(f"{self._session_id}: First look tick={obs['tick']} units={len(obs['units'])} buildings={len(obs['buildings'])} players={len(obs['players'])} visible_enemies={visible}")
         return obs
 
+    def _map_analysis(self) -> dict:
+        analysis = super()._map_analysis()
+        analysis.pop("enemy_estimated_position", None)
+        analysis.pop("base_to_enemy_distance", None)
+        for quadrant in analysis.get("quadrant_summary", {}).values():
+            if quadrant.get("note") == "enemy base area":
+                quadrant["note"] = ""
+        analysis["strategic_notes"] = [note for note in analysis.get("strategic_notes", []) if "distance to enemy" not in note.lower()]
+        return analysis
+
     def _planning_extras(self) -> dict:
         briefing = self._briefing()
         logger.info(f"{self._session_id}: Briefing prepared chars={len(briefing)}")

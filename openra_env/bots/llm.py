@@ -20,6 +20,7 @@ LOBBY_PLANNING_PROMPT = """The match has not started yet. Every player is waitin
 
 Decide your strategy for this match from who you are, the map and the players above. Reply with a single call to end_planning_phase(strategy=...) giving your build order, economy plan,
 army composition, and when and where you will attack. Do not call any other tool: the game starts as soon as you reply."""
+LOBBY_GAME_START = "Game started!{strategy_section}\n\n## Your briefing\n{planning_briefing}{mcv_note}"
 OLLAMA_START_WAIT_S = 30
 
 
@@ -81,7 +82,7 @@ class LLMBot(LobbyBot):
             "llm": llm,
             "agent": {"server_url": server_url, "bench_upload": False},
             "planning": {"max_turns": 1},
-            "prompts": {"planning_prompt": LOBBY_PLANNING_PROMPT},
+            "prompts": {"planning_prompt": LOBBY_PLANNING_PROMPT, "game_start": LOBBY_GAME_START},
         })
         await run_agent(config, verbose=True, trace=TelemetryTrace(telemetry))
         telemetry.status("Agent finished")

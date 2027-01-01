@@ -100,3 +100,14 @@ def test_llm_warm_up_does_nothing_for_hosted_providers():
         LLMBot.warm_up()
 
     post.assert_not_called()
+
+
+def test_lobby_game_starts_with_the_honest_briefing_not_the_guessing_one():
+    # Requirement: at game start a lobby LLM gets its strategy and the lobby briefing (visible positions only), not the generic briefing with a guessed enemy position.
+    from openra_env.bots.llm import LOBBY_GAME_START
+
+    message = LOBBY_GAME_START.format(strategy_section="\n\n## Strategy\nRush", briefing="Enemy likely near: (102, 37)", planning_briefing="Players in this game: Normal AI", barracks_type="tent", mcv_note="")
+
+    assert "Players in this game: Normal AI" in message
+    assert "Enemy likely near" not in message
+    assert "Rush" in message
