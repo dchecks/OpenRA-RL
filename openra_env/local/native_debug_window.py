@@ -8,8 +8,6 @@ from PyObjCTools import AppHelper
 
 logger = logging.getLogger(__name__)
 
-WINDOW_WIDTH = 1100
-WINDOW_HEIGHT = 800
 WINDOW_STYLE = (
     AppKit.NSWindowStyleMaskTitled
     | AppKit.NSWindowStyleMaskClosable
@@ -54,7 +52,9 @@ class NativeDebugWindow:
         point = Foundation.NSMakePoint(center[0], primary_height - center[1])
         others = [screen for screen in screens if not Foundation.NSPointInRect(point, screen.frame())]
         logger.info(f"Game window centre={center} screens={len(screens)} other_screens={len(others)}")
-        return others[0] if others else screens[0]
+        if not others:
+            return screens[0]
+        return max(others, key=lambda screen: screen.frame().origin.x)
 
     def open(self):
         app = AppKit.NSApplication.sharedApplication()
@@ -63,18 +63,14 @@ class NativeDebugWindow:
         self.target = self.target_screen()
         screen = self.target.frame()
         visible = self.target.visibleFrame()
-        rect = Foundation.NSMakeRect(
-            visible.origin.x - screen.origin.x + (visible.size.width - WINDOW_WIDTH) / 2,
-            visible.origin.y - screen.origin.y + (visible.size.height - WINDOW_HEIGHT) / 2,
-            WINDOW_WIDTH,
-            WINDOW_HEIGHT,
-        )
+        left_half = Foundation.NSMakeRect(visible.origin.x - screen.origin.x, visible.origin.y - screen.origin.y, visible.size.width / 2, visible.size.height)
+        rect = AppKit.NSWindow.contentRectForFrameRect_styleMask_(left_half, WINDOW_STYLE)
         self.window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_screen_(rect, WINDOW_STYLE, AppKit.NSBackingStoreBuffered, False, self.target)
         self.window.setTitle_(self.title)
         self.window.setReleasedWhenClosed_(False)
         self.window.setDelegate_(self.delegate)
 
-        web_view = WebKit.WKWebView.alloc().initWithFrame_configuration_(Foundation.NSMakeRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT), WebKit.WKWebViewConfiguration.alloc().init())
+        web_view = WebKit.WKWebView.alloc().initWithFrame_configuration_(Foundation.NSMakeRect(0, 0, rect.size.width, rect.size.height), WebKit.WKWebViewConfiguration.alloc().init())
         web_view.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(self.url)))
         self.window.setContentView_(web_view)
         self.window.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces)
