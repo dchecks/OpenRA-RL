@@ -7,7 +7,7 @@ import httpx
 
 from openra_env.agent import run_agent
 from openra_env.bots.base import LobbyBot
-from openra_env.bots.telemetry import DebugTelemetry, TelemetryTrace
+from openra_env.bots.llm.telemetry import DebugTelemetry, TelemetryTrace
 from openra_env.cli.wizard import load_saved_config
 from openra_env.config import load_config
 

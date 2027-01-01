@@ -1,10 +1,14 @@
 import importlib
-import pkgutil
+from pathlib import Path
 
 from openra_env.bots.base import LobbyBot
 
-for module_info in pkgutil.iter_modules(__path__):
-    importlib.import_module(f"{__name__}.{module_info.name}")
+BOTS_DIR = Path(__file__).parent
+
+for bot_dir in sorted(path for path in BOTS_DIR.iterdir() if path.is_dir() and not path.name.startswith(("_", "."))):
+    for module_file in sorted(bot_dir.glob("*.py")):
+        if not module_file.name.startswith("_"):
+            importlib.import_module(f"{__name__}.{bot_dir.name}.{module_file.stem}")
 
 
 def lobby_bot_classes(base: type) -> list[type]:
