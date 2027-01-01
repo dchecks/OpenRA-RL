@@ -194,7 +194,7 @@ def _run_llm_agent(config: dict, server_url: str, verbose: bool) -> None:
 
     app_config = load_config(cli_overrides=cli_overrides)
 
-    from openra_env.agent import run_agent
+    from openra_env.bots.llm.agent import run_agent
     asyncio.run(run_agent(app_config, verbose))
 
 
@@ -325,7 +325,7 @@ def configure_bot_logging():
 
 
 def cmd_debug_window(game_pid: int):
-    from openra_env.local.debug_hub import run_debug_window
+    from openra_env.bots.llm.debug_hub import run_debug_window
 
     configure_bot_logging()
     run_debug_window(game_pid)

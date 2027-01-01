@@ -4,7 +4,7 @@ import json
 import pytest
 from pathlib import Path
 
-from openra_env.memory import (
+from openra_env.bots.llm.memory import (
     EventTracker,
     GameMemory,
     build_reflection_prompt,

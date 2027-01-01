@@ -2,7 +2,7 @@
 
 import pytest
 
-from openra_env.agent import _bench_export_policy, _format_llm_api_error, _sanitize_messages
+from openra_env.bots.llm.agent import _bench_export_policy, _format_llm_api_error, _sanitize_messages
 from openra_env.config import LLMConfig
 
 
@@ -155,7 +155,7 @@ class TestToolCallingPreflight:
 
     @pytest.mark.asyncio
     async def test_openrouter_unsupported_tools_is_blocked(self, monkeypatch):
-        from openra_env import agent as agent_mod
+        from openra_env.bots.llm import agent as agent_mod
 
         cfg = LLMConfig(
             base_url="https://openrouter.ai/api/v1/chat/completions",
@@ -172,7 +172,7 @@ class TestToolCallingPreflight:
 
     @pytest.mark.asyncio
     async def test_non_openrouter_skips_preflight_call(self, monkeypatch):
-        from openra_env import agent as agent_mod
+        from openra_env.bots.llm import agent as agent_mod
 
         cfg = LLMConfig(
             base_url="http://localhost:11434/v1/chat/completions",
@@ -214,7 +214,7 @@ class TestRunAgentPreflightAbort:
     @pytest.mark.asyncio
     async def test_openrouter_tool_capability_failure_aborts_before_reset(self, monkeypatch, capsys):
         from types import SimpleNamespace
-        from openra_env import agent as agent_mod
+        from openra_env.bots.llm import agent as agent_mod
 
         cfg = SimpleNamespace(
             agent=SimpleNamespace(server_url="http://localhost:8000", max_turns=0, max_time_s=1800),

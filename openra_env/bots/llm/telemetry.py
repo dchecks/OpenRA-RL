@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 
-from openra_env.local.debug_hub import HUB_URL
+from openra_env.bots.llm.debug_hub import HUB_URL
 
 logger = logging.getLogger(__name__)
 

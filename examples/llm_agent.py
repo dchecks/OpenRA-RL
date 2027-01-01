@@ -24,10 +24,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from openra_env.config import load_config
-from openra_env.agent import run_agent
+from openra_env.bots.llm.agent import run_agent
 
 # Re-export for backwards compatibility
-from openra_env.agent import (  # noqa: F401
+from openra_env.bots.llm.agent import (  # noqa: F401
     SYSTEM_PROMPT,
     load_system_prompt,
     compose_pregame_briefing,

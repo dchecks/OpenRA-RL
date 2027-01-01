@@ -4,10 +4,10 @@ import asyncio
 import json
 from unittest.mock import patch
 
-from openra_env.agent import _trace_message
+from openra_env.bots.llm.agent import _trace_message
 
 from openra_env.bots.llm.telemetry import DebugTelemetry, TelemetryTrace
-from openra_env.local.debug_hub import DebugHub
+from openra_env.bots.llm.debug_hub import DebugHub
 
 
 def test_every_trace_entry_is_published_with_the_bot_identity(tmp_path):

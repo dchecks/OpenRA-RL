@@ -279,7 +279,7 @@ _broadcaster = TryGameBroadcaster()
 
 async def _run_try_agent(opponent: str):
     """Run LLM agent for one demo game, yielding SSE events."""
-    from openra_env.agent import (
+    from openra_env.bots.llm.agent import (
         SYSTEM_PROMPT,
         chat_completion,
         compose_pregame_briefing,

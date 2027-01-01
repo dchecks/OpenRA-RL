@@ -3538,7 +3538,7 @@ class TestEnhancedCompression:
 
     def test_trigger_threshold_default(self):
         """Default trigger = keep_last * 2."""
-        from openra_env.agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
         messages = [
             {"role": "system", "content": "sys"},
             *[{"role": "user", "content": f"m{i}"} for i in range(50)],
@@ -3549,7 +3549,7 @@ class TestEnhancedCompression:
 
     def test_trigger_threshold_custom(self):
         """Custom trigger fires earlier."""
-        from openra_env.agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
         messages = [
             {"role": "system", "content": "sys"},
             *[{"role": "user", "content": f"m{i}"} for i in range(50)],
@@ -3560,7 +3560,7 @@ class TestEnhancedCompression:
 
     def test_strategy_extraction(self):
         """Compression summary includes planning strategy."""
-        from openra_env.agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
         messages = [
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "Game started!\nStrategy: Rush with tanks"},
@@ -3572,7 +3572,7 @@ class TestEnhancedCompression:
 
     def test_strategy_disabled(self):
         """Compression skips strategy when include_strategy=False."""
-        from openra_env.agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
         from openra_env.config import CompressionConfig
         messages = [
             {"role": "system", "content": "sys"},
@@ -3587,7 +3587,7 @@ class TestEnhancedCompression:
     def test_military_stats_extraction(self):
         """Compression summary includes military stats from state snapshots."""
         import json
-        from openra_env.agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
         state = {
             "tick": 5000, "economy": {"cash": 1200},
             "own_units": 8, "own_buildings": 6,
@@ -3606,7 +3606,7 @@ class TestEnhancedCompression:
     def test_military_disabled(self):
         """Military stats skipped when include_military=False."""
         import json
-        from openra_env.agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
         from openra_env.config import CompressionConfig
         state = {
             "tick": 5000, "economy": {"cash": 1200},
@@ -3626,7 +3626,7 @@ class TestEnhancedCompression:
     def test_production_tracking(self):
         """Compression summary tracks produced unit types."""
         import json
-        from openra_env.agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
         messages = [
             {"role": "system", "content": "sys"},
             {"role": "tool", "content": json.dumps({"note": "'e1' ($100 each) queued. ~60 ticks per unit"})},
@@ -3642,7 +3642,7 @@ class TestEnhancedCompression:
     def test_production_disabled(self):
         """Production tracking skipped when include_production=False."""
         import json
-        from openra_env.agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
         from openra_env.config import CompressionConfig
         messages = [
             {"role": "system", "content": "sys"},
@@ -3657,7 +3657,7 @@ class TestEnhancedCompression:
     def test_error_tracking(self):
         """Compression summary includes recent errors."""
         import json
-        from openra_env.agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
         messages = [
             {"role": "system", "content": "sys"},
             {"role": "tool", "content": json.dumps({"placement_failed": True})},
@@ -3675,7 +3675,7 @@ class TestStateBriefingFormat:
     """Test format_state_briefing shows unit activity and destination."""
 
     def test_idle_unit_no_arrow(self):
-        from openra_env.agent import format_state_briefing
+        from openra_env.bots.llm.agent import format_state_briefing
         state = {
             "tick": 100, "economy": {"cash": 500, "ore": 0, "harvester_count": 1},
             "power_balance": 10, "own_units": 1, "own_buildings": 0,
@@ -3691,7 +3691,7 @@ class TestStateBriefingFormat:
         assert "→" not in text.split("Units:")[1].split("|")[0]  # no arrow for idle
 
     def test_moving_unit_with_target(self):
-        from openra_env.agent import format_state_briefing
+        from openra_env.bots.llm.agent import format_state_briefing
         state = {
             "tick": 200, "economy": {"cash": 500, "ore": 0, "harvester_count": 1},
             "power_balance": 10, "own_units": 1, "own_buildings": 0,
@@ -3707,7 +3707,7 @@ class TestStateBriefingFormat:
         assert "1@(10,10)→(30,20)" in text
 
     def test_moving_unit_without_target_shows_activity(self):
-        from openra_env.agent import format_state_briefing
+        from openra_env.bots.llm.agent import format_state_briefing
         state = {
             "tick": 300, "economy": {"cash": 500, "ore": 0, "harvester_count": 1},
             "power_balance": 10, "own_units": 1, "own_buildings": 0,
@@ -3723,7 +3723,7 @@ class TestStateBriefingFormat:
         assert "→att" in text
 
     def test_mixed_idle_and_moving(self):
-        from openra_env.agent import format_state_briefing
+        from openra_env.bots.llm.agent import format_state_briefing
         state = {
             "tick": 400, "economy": {"cash": 500, "ore": 0, "harvester_count": 1},
             "power_balance": 10, "own_units": 2, "own_buildings": 0,
@@ -4168,7 +4168,7 @@ class TestBriefingMinimap:
     """Test format_state_briefing includes minimap and enemy buildings."""
 
     def test_briefing_includes_minimap(self):
-        from openra_env.agent import format_state_briefing
+        from openra_env.bots.llm.agent import format_state_briefing
         state = {
             "tick": 100, "economy": {"cash": 500, "ore": 0, "harvester_count": 1},
             "power_balance": 10, "own_units": 0, "own_buildings": 0,
@@ -4182,7 +4182,7 @@ class TestBriefingMinimap:
         assert "YOUR:" in text
 
     def test_briefing_omits_empty_minimap(self):
-        from openra_env.agent import format_state_briefing
+        from openra_env.bots.llm.agent import format_state_briefing
         state = {
             "tick": 100, "economy": {"cash": 500, "ore": 0, "harvester_count": 1},
             "power_balance": 10, "own_units": 0, "own_buildings": 0,
@@ -4195,7 +4195,7 @@ class TestBriefingMinimap:
         assert "Map (" not in text
 
     def test_briefing_includes_enemy_buildings(self):
-        from openra_env.agent import format_state_briefing
+        from openra_env.bots.llm.agent import format_state_briefing
         state = {
             "tick": 100, "economy": {"cash": 500, "ore": 0, "harvester_count": 1},
             "power_balance": 10, "own_units": 0, "own_buildings": 0,
@@ -4214,7 +4214,7 @@ class TestBriefingMinimap:
         assert "center" in text  # center position shown
 
     def test_briefing_enemy_units_and_buildings(self):
-        from openra_env.agent import format_state_briefing
+        from openra_env.bots.llm.agent import format_state_briefing
         state = {
             "tick": 100, "economy": {"cash": 500, "ore": 0, "harvester_count": 1},
             "power_balance": 10, "own_units": 0, "own_buildings": 0,

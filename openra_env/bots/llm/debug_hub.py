@@ -95,7 +95,7 @@ def game_running(game_pid: int) -> bool:
 
 
 def run_debug_window(game_pid: int):
-    from openra_env.local.native_debug_window import NativeDebugWindow
+    from openra_env.bots.llm.native_debug_window import NativeDebugWindow
 
     hub = DebugHub(game_pid)
     server = start_background_app(hub.create_app(), HUB_HOST, HUB_PORT, "/health")

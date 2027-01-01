@@ -759,7 +759,7 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
         agent_cfg = config.agent
         if getattr(agent_cfg, "memory_enabled", True):
             from pathlib import Path
-            from openra_env.memory import GameMemory, EventTracker
+            from openra_env.bots.llm.memory import GameMemory, EventTracker
             memory_dir = Path(getattr(agent_cfg, "memory_dir", "~/.openra-rl/memory")).expanduser()
             memory = GameMemory(memory_dir)
             event_tracker = EventTracker()
@@ -1340,7 +1340,7 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
                 }
                 _opponent = getattr(config.opponent, "bot_type", "unknown")
 
-                from openra_env.memory import build_reflection_prompt, parse_reflection_response
+                from openra_env.bots.llm.memory import build_reflection_prompt, parse_reflection_response
                 _event_timeline = ""
                 if event_tracker:
                     _event_timeline = event_tracker.format_timeline()
