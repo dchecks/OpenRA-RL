@@ -409,3 +409,87 @@ def test_nothing_outside_a_plugin_imports_from_it():
                 violations += [f"{path.relative_to(PACKAGE_DIR)}: {name}" for name in sorted(package_imports(path)) if within(name, f"openra_env.bots.{plugin_dir.name}")]
 
     assert violations == []
+
+
+HOT_BOT_SOURCE = '''from openra_env.bots.base import ObservationBot
+from openra_env.models import ActionType, CommandModel, OpenRAAction
+
+
+class HotBot(ObservationBot):
+
+    @classmethod
+    def lobby_name(cls) -> str:
+        return "Hot"
+
+    def decide(self, obs) -> OpenRAAction:
+        return OpenRAAction(commands=[CommandModel(action=ActionType.{action})])
+'''
+
+
+def test_bot_code_saved_mid_game_replaces_the_running_code_and_keeps_its_state(tmp_path, monkeypatch):
+    # Requirement: saving a change in a bot's folder while it plays swaps the running bot onto the new code, keeping its
+    # attributes; code that fails to load leaves the previous code playing.
+    import importlib
+
+    from openra_env.bots import base
+
+    folder = tmp_path / "hotbot"
+    folder.mkdir()
+    entry = folder / "hotbot.py"
+    entry.write_text(HOT_BOT_SOURCE.format(action="NO_OP"))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(base, "RELOAD_CHECK_SECONDS", 0)
+    try:
+        bot = importlib.import_module("hotbot.hotbot").HotBot()
+        bot.memory = "kept"
+        reloader = base.BotReloader(bot)
+
+        entry.write_text(HOT_BOT_SOURCE.format(action="DEPLOY"))
+        os.utime(entry, (entry.stat().st_atime, entry.stat().st_mtime + 10))
+        assert reloader.reload(bot) is True
+        assert bot.decide(None).commands[0].action == ActionType.DEPLOY
+        assert bot.memory == "kept"
+
+        entry.write_text("def broken(:\n")
+        os.utime(entry, (entry.stat().st_atime, entry.stat().st_mtime + 20))
+        assert reloader.reload(bot) is False
+        assert bot.decide(None).commands[0].action == ActionType.DEPLOY
+    finally:
+        for name in [name for name in sys.modules if name == "hotbot" or name.startswith("hotbot.")]:
+            del sys.modules[name]
+
+
+class FailingOnceBot(ObservationBot):
+
+    @classmethod
+    def lobby_name(cls) -> str:
+        return "Failing once"
+
+    def __init__(self):
+        self.calls = 0
+
+    def decide(self, obs):
+        self.calls += 1
+        if self.calls == 1:
+            raise ValueError("half-written code")
+        return OpenRAAction(commands=[CommandModel(action=ActionType.DEPLOY, actor_id=1)])
+
+
+@pytest.mark.asyncio
+async def test_an_error_in_decide_plays_a_no_op_instead_of_ending_the_game():
+    # Requirement: while the bot is being edited live, an exception in decide() is logged and that step plays no commands;
+    # the game carries on so the next save can fix it.
+    env = MagicMock()
+    env.reset = AsyncMock(return_value=_result(False))
+    env.step = AsyncMock(side_effect=[_result(False), _result(True)])
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=env)
+    client.__aexit__ = AsyncMock(return_value=False)
+    bot = FailingOnceBot()
+
+    with patch("openra_env.bots.base.OpenRAEnv", return_value=client), patch("openra_env.bots.base.DebugTelemetry"):
+        await bot.play("http://127.0.0.1:1", "test-session")
+
+    sent = [call.args[0].commands for call in env.step.await_args_list]
+    assert sent[0] == []
+    assert sent[1][0].action == ActionType.DEPLOY

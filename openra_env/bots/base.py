@@ -1,6 +1,10 @@
+import importlib
 import json
 import logging
+import sys
+import time
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 from openra_env.client import OpenRAEnv
 from openra_env.local.debug_telemetry import DebugTelemetry
@@ -9,6 +13,7 @@ from openra_env.models import ActionType, OpenRAAction, OpenRAObservation
 logger = logging.getLogger(__name__)
 
 DEBUG_STATE_STEPS = 25
+RELOAD_CHECK_SECONDS = 0.5
 
 
 class LobbyBot(ABC):
@@ -28,6 +33,40 @@ class LobbyBot(ABC):
     @abstractmethod
     async def play(self, server_url: str, session_id: str):
         ...
+
+
+class BotReloader:
+    def __init__(self, bot: LobbyBot):
+        self.entry = type(bot).__module__
+        self.package = self.entry.rsplit(".", 1)[0]
+        self.folder = Path(sys.modules[self.entry].__file__).parent
+        self.stamps = self.scan()
+        self.checked = time.monotonic()
+
+    def scan(self) -> dict[Path, float]:
+        return {path: path.stat().st_mtime for path in self.folder.rglob("*.py")}
+
+    def reload(self, bot: LobbyBot) -> bool:
+        now = time.monotonic()
+        if now - self.checked < RELOAD_CHECK_SECONDS:
+            return False
+        self.checked = now
+        stamps = self.scan()
+        if stamps == self.stamps:
+            return False
+        self.stamps = stamps
+        class_name = type(bot).__name__
+        modules = sorted(name for name in sys.modules if name.startswith(f"{self.package}.") and name != self.entry) + [self.entry]
+        logger.info(f"{class_name}: Code changed in {self.folder}, reloading modules={modules}")
+        try:
+            for module_name in modules:
+                importlib.reload(sys.modules[module_name])
+            bot.__class__ = vars(sys.modules[self.entry])[class_name]
+        except Exception:
+            logger.exception(f"{class_name}: Reload failed, still playing the previous code")
+            return False
+        logger.info(f"{class_name}: Reloaded, playing the new code")
+        return True
 
 
 class ObservationBot(LobbyBot):
@@ -61,8 +100,19 @@ class ObservationBot(LobbyBot):
             telemetry.status(f"{type(self).__name__} playing map={obs.map_info.map_name!r}; full log at {telemetry.log_path}")
             steps = 0
             commands = []
+            reloader = BotReloader(self)
+            failure = ""
             while not result.done:
-                action = self.decide(result.observation)
+                if reloader.reload(self):
+                    failure = ""
+                try:
+                    action = self.decide(result.observation)
+                except Exception as error:
+                    if repr(error) != failure:
+                        failure = repr(error)
+                        logger.exception(f"{name}: decide() failed, playing no-ops until the code changes")
+                        telemetry.status(f"decide() failed: {failure}; playing no-ops until the code changes")
+                    action = OpenRAAction(commands=[])
                 commands += [command.model_dump(mode="json", exclude_defaults=True) for command in action.commands if command.action != ActionType.NO_OP]
                 result = await env.step(action)
                 steps += 1
