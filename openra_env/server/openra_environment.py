@@ -81,7 +81,7 @@ def _render_minimap(obs: dict, max_cols: int = 28) -> str:
     Downsamples the map to ~max_cols columns. Each cell shows the highest-priority
     feature in its area using these characters (highest priority first):
         ! = enemy unit, X = enemy building, @ = own unit, B = own building,
-        $ = resources (ore/gems), ~ = water/impassable, . = explored land,
+        $ = resources (ore/gems), ~ = impassable, . = explored land,
         # = unexplored (shroud)
     """
     import base64
@@ -164,9 +164,10 @@ def _render_minimap(obs: dict, max_cols: int = 28) -> str:
 
     lines = ["".join(row) for row in grid]
     header = f"Map ({grid_w}x{grid_h}, 1cell={scale}x{scale}):"
+    impassable = "~=impassable (cliffs, rock or water)" if map_info.get("water_cells") else "~=impassable (cliffs, rock; this map has no water)"
     legend = (
         "YOUR: B=building @=unit | ENEMY: X=building !=unit | "
-        "terrain: .=land ~=water $=ore #=unexplored"
+        f"terrain: .=land {impassable} $=ore #=unexplored"
     )
     return header + "\n" + "\n".join(lines) + "\n" + legend
 

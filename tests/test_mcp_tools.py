@@ -3897,6 +3897,24 @@ class TestRenderMinimap:
         for row in lines[1:5]:
             assert all(c == "~" for c in row), f"Expected '~', got: {row}"
 
+    def test_legend_never_calls_impassable_terrain_water_on_a_dry_map(self):
+        # Requirement: '~' marks any impassable cell; the legend only mentions water when the map has water, so the LLM doesn't see lakes on a dry map.
+        from openra_env.server.openra_environment import _render_minimap
+        fill = {(x, y, 4): 1.0 for y in range(4) for x in range(4)}
+        base = {
+            "spatial_channels": 9,
+            "spatial_map": self._make_spatial(4, 4, fill=fill),
+            "buildings": [], "units": [],
+            "visible_enemies": [], "visible_enemy_buildings": [],
+        }
+
+        dry = _render_minimap({**base, "map_info": {"width": 4, "height": 4, "water_cells": 0}}, max_cols=4).splitlines()[-1]
+        wet = _render_minimap({**base, "map_info": {"width": 4, "height": 4, "water_cells": 5}}, max_cols=4).splitlines()[-1]
+
+        assert "~=impassable (cliffs, rock; this map has no water)" in dry
+        assert "~=water" not in dry
+        assert "~=impassable (cliffs, rock or water)" in wet
+
     def test_resources_show_dollar(self):
         from openra_env.server.openra_environment import _render_minimap
         fill = {
