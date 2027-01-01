@@ -326,6 +326,7 @@ def observation_to_dict(obs: rl_bridge_pb2.GameObservation) -> dict:
             "width": obs.map_info.width,
             "height": obs.map_info.height,
             "map_name": obs.map_info.map_name,
+            "water_cells": obs.map_info.water_cells,
         },
         "available_production": list(obs.available_production),
         "done": obs.done,

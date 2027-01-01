@@ -162,6 +162,7 @@ class MapInfoModel(Action):
     width: int = Field(default=0, description="Map width in cells")
     height: int = Field(default=0, description="Map height in cells")
     map_name: str = Field(default="", description="Map display name")
+    water_cells: int = Field(default=0, description="Number of water terrain cells")
 
 
 class OpenRAObservation(Observation):

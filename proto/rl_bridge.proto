@@ -160,6 +160,7 @@ message RlMapInfo {
   int32 width = 1;          // Map width in cells
   int32 height = 2;         // Map height in cells
   string map_name = 3;
+  int32 water_cells = 4;
 }
 
 // ─── Actions (Agent → Game) ──────────────────────────────────────────────────

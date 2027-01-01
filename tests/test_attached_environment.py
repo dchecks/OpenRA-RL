@@ -1,5 +1,7 @@
 """Tests for AttachedOpenRAEnvironment: a lobby game is started by a person, never by the environment."""
 
+import base64
+import struct
 from unittest.mock import MagicMock, patch
 
 from openra_env.generated import rl_bridge_pb2
@@ -137,3 +139,40 @@ def test_briefing_lists_what_it_can_see_of_each_player(MockBridge, MockProcess):
     briefing = env._briefing()
 
     assert "- Normal AI: fact at (50,52)" in briefing
+
+
+def _spatial(width, height, impassable_cells):
+    channels = 9
+    values = [0.0] * (width * height * channels)
+    for index in range(width * height):
+        values[index * channels + 3] = 0.0 if index < impassable_cells else 1.0
+        values[index * channels + 4] = 1.0
+    return base64.b64encode(struct.pack(f"{len(values)}f", *values)).decode("ascii"), channels
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_rocks_and_cliffs_are_not_reported_as_water(MockBridge, MockProcess):
+    # Requirement: only real water terrain (reported by the engine) makes a map naval; impassable land such as cliffs and rocks does not.
+    env = _attached_env()
+    spatial, channels = _spatial(10, 10, impassable_cells=60)
+    env._last_obs = {"map_info": {"width": 10, "height": 10, "map_name": "Land", "water_cells": 0}, "spatial_map": spatial, "spatial_channels": channels, "units": [], "buildings": []}
+
+    analysis = env._map_analysis()
+
+    assert analysis["has_water"] is False
+    assert analysis["map_type"] != "island/naval"
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_real_water_makes_the_map_naval(MockBridge, MockProcess):
+    # Requirement: a map whose engine-reported water covers most of it is an island/naval map.
+    env = _attached_env()
+    spatial, channels = _spatial(10, 10, impassable_cells=60)
+    env._last_obs = {"map_info": {"width": 10, "height": 10, "map_name": "Islands", "water_cells": 55}, "spatial_map": spatial, "spatial_channels": channels, "units": [], "buildings": []}
+
+    analysis = env._map_analysis()
+
+    assert analysis["has_water"] is True
+    assert analysis["map_type"] == "island/naval"

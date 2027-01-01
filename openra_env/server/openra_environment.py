@@ -2988,7 +2988,6 @@ class OpenRAEnvironment(MCPEnvironment):
 
         total_cells = w * h
         passable_count = 0
-        water_count = 0
         explored_count = 0
         visible_count = 0
         resource_cells = []
@@ -3018,8 +3017,6 @@ class OpenRAEnvironment(MCPEnvironment):
                 if passable > 0.5:
                     passable_count += 1
                     quad_stats[quad]["passable"] += 1
-                else:
-                    water_count += 1
 
                 if resource > 0:
                     resource_cells.append((x, y, resource))
@@ -3044,10 +3041,11 @@ class OpenRAEnvironment(MCPEnvironment):
         # Passability
         passable_ratio = passable_count / max(total_cells, 1)
         result["passable_ratio"] = round(passable_ratio, 2)
-        result["has_water"] = water_count > (total_cells * 0.02)
+        water_cells = map_info.get("water_cells", 0)
+        result["has_water"] = water_cells > (total_cells * 0.02)
 
         # Map type
-        water_ratio = water_count / max(total_cells, 1)
+        water_ratio = water_cells / max(total_cells, 1)
         if water_ratio > 0.4:
             map_type = "island/naval"
         elif water_ratio > 0.1:
