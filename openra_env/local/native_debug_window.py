@@ -61,24 +61,25 @@ class NativeDebugWindow:
         app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
 
         self.target = self.target_screen()
+        screen = self.target.frame()
         visible = self.target.visibleFrame()
         rect = Foundation.NSMakeRect(
-            visible.origin.x + (visible.size.width - WINDOW_WIDTH) / 2,
-            visible.origin.y + (visible.size.height - WINDOW_HEIGHT) / 2,
+            visible.origin.x - screen.origin.x + (visible.size.width - WINDOW_WIDTH) / 2,
+            visible.origin.y - screen.origin.y + (visible.size.height - WINDOW_HEIGHT) / 2,
             WINDOW_WIDTH,
             WINDOW_HEIGHT,
         )
-        self.window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(rect, WINDOW_STYLE, AppKit.NSBackingStoreBuffered, False)
+        self.window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_screen_(rect, WINDOW_STYLE, AppKit.NSBackingStoreBuffered, False, self.target)
         self.window.setTitle_(self.title)
         self.window.setReleasedWhenClosed_(False)
         self.window.setDelegate_(self.delegate)
 
-        web_view = WebKit.WKWebView.alloc().initWithFrame_configuration_(rect, WebKit.WKWebViewConfiguration.alloc().init())
+        web_view = WebKit.WKWebView.alloc().initWithFrame_configuration_(Foundation.NSMakeRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT), WebKit.WKWebViewConfiguration.alloc().init())
         web_view.loadRequest_(Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(self.url)))
         self.window.setContentView_(web_view)
         self.window.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces)
         self.window.orderFrontRegardless()
-        logger.info(f"Debug window shown without taking focus at x={rect.origin.x:.0f} y={rect.origin.y:.0f}")
+        logger.info(f"Debug window shown without taking focus on screen x={screen.origin.x:.0f} y={screen.origin.y:.0f}")
         AppHelper.callLater(1.0, self.report_placement)
 
     def report_placement(self):
