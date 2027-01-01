@@ -149,12 +149,12 @@ def cmd_sync_bots(engine_dir: str):
 
 
 TRACE = 5
-TRACE_LOGGERS = ("websockets.client", "websockets.server")
+TRACE_LOGGERS = ("websockets", "httpx", "httpcore")
 
 
 class TraceLevelFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        if record.levelno != logging.DEBUG:
+        if record.levelno >= logging.WARNING or record.name.split(".")[0] not in TRACE_LOGGERS:
             return True
         record.levelno = TRACE
         record.levelname = "TRACE"
@@ -165,8 +165,8 @@ def configure_bot_logging():
     sys.stdout.reconfigure(line_buffering=True)
     logging.addLevelName(TRACE, "TRACE")
     logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(levelname)-5s - %(name)-10.10s - %(message)s - (%(filename)s:%(lineno)s)")
-    for name in TRACE_LOGGERS:
-        logging.getLogger(name).addFilter(TraceLevelFilter())
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(TraceLevelFilter())
 
 
 def cmd_warm(bot_type: str):

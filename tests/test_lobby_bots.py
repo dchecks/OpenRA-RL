@@ -347,19 +347,20 @@ def test_every_lobby_bot_lives_in_its_own_folder():
     assert "openra_env.bots.llm.telemetry" not in {bot_class.__module__ for bot_class in LOBBY_BOTS.values()}
 
 
-def test_websocket_frame_logs_drop_to_trace_level(monkeypatch):
-    # Requirement: websocket frame dumps log at TRACE, below the DEBUG level every bot process runs at, so they don't flood bot logs; other records are untouched.
+def test_websocket_and_http_client_logs_drop_to_trace_level(monkeypatch):
+    # Requirement: websockets, httpx and httpcore chatter below WARNING logs at TRACE, below the DEBUG level every bot process runs at; their warnings and everyone else's records are untouched.
     import logging
 
     from openra_env.cli.commands import TRACE, TraceLevelFilter
 
     monkeypatch.setattr(logging.getLogger(), "level", logging.DEBUG)
-    frame = logging.LogRecord("websockets.client", logging.DEBUG, __file__, 1, "> TEXT %r", ("{}",), None)
-    info = logging.LogRecord("websockets.client", logging.INFO, __file__, 1, "connection open", (), None)
+    frame, request, connection, warning, own = (logging.LogRecord(name, level, __file__, 1, "message", (), None) for name, level in (
+        ("websockets.client", logging.DEBUG), ("httpx", logging.INFO), ("httpcore.http11", logging.DEBUG), ("httpx", logging.WARNING), ("openra_env", logging.DEBUG)))
 
-    assert TraceLevelFilter().filter(frame) is False
-    assert (frame.levelno, frame.levelname) == (TRACE, "TRACE")
-    assert TraceLevelFilter().filter(info) is True
+    assert [TraceLevelFilter().filter(item) for item in (frame, request, connection)] == [False, False, False]
+    assert (request.levelno, request.levelname) == (TRACE, "TRACE")
+    assert TraceLevelFilter().filter(warning) is True and warning.levelname == "WARNING"
+    assert TraceLevelFilter().filter(own) is True and own.levelname == "DEBUG"
 
 
 PACKAGE_DIR = BOTS_DIR.parent
