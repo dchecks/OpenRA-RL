@@ -29,38 +29,21 @@
 
 ```bash
 pip install openra-rl
-openra-rl play
+openra-rl server start
 ```
 
-On first run, an interactive wizard helps you configure your LLM provider (OpenRouter, Ollama, or LM Studio). The CLI pulls the game server Docker image and starts everything automatically.
-
-### Skip the wizard
-
-```bash
-# Cloud (OpenRouter)
-openra-rl play --provider openrouter --api-key sk-or-... --model anthropic/claude-sonnet-4-20250514
-
-# Local (Ollama — free, no API key)
-openra-rl play --provider ollama --model qwen3:32b
-
-# Developer mode (skip Docker, run server locally)
-openra-rl play --local --provider ollama --model qwen3:32b
-
-# Reconfigure later
-openra-rl config
-```
+The CLI pulls the game server Docker image and starts it on port 8000. Drive it from your own agent through the Python client (`from openra_env import OpenRAEnv`) or from an MCP client (see [MCP Server](#mcp-server-openclaw--claude-desktop)). To play against bots from OpenRA's own skirmish lobby, see [Lobby Bots](#lobby-bots).
 
 ### Prerequisites
 
 - **Docker** — the game server runs in a container
 - **Python 3.10+**
-- An LLM endpoint (cloud API key or local model server)
+- An LLM endpoint (cloud API key or local model server) for the LLM lobby bot
 
 ## CLI Reference
 
 ```
-openra-rl play       Run the LLM agent (wizard on first use)
-openra-rl config     Re-run the setup wizard
+openra-rl config     Set the LLM provider and model the LLM lobby bot uses
 openra-rl server     start | stop | status | logs
 openra-rl replay     watch | list | copy | stop
 openra-rl bench      submit   Upload results to the leaderboard
@@ -113,38 +96,6 @@ The game runs at ~25 ticks/sec independent of agent speed. Observations use a Dr
 
 </details>
 
-## Example Agents
-
-### Scripted Bot
-
-A hardcoded state-machine bot that demonstrates all action types. Deploys MCV, builds a base, trains infantry, and attacks.
-
-```bash
-python examples/scripted_bot.py --url http://localhost:8000 --verbose --max-steps 2000
-```
-
-### MCP Bot
-
-A planning-aware bot that uses game knowledge tools (tech tree lookups, faction briefings, map analysis) to formulate strategy before playing.
-
-```bash
-python examples/mcp_bot.py --url http://localhost:8000 --verbose --max-turns 3000
-```
-
-### LLM Agent
-
-An AI agent powered by any OpenAI-compatible model. Supports cloud APIs (OpenRouter, OpenAI) and local model servers (Ollama, LM Studio).
-
-```bash
-python examples/llm_agent.py \
-  --config examples/config-openrouter.yaml \
-  --api-key sk-or-... \
-  --verbose \
-  --log-file game.log
-```
-
-CLI flags override config file values. See `python examples/llm_agent.py --help` for all options.
-
 ## Lobby Bots
 
 Play against bots from OpenRA's own skirmish lobby. This needs the local build (Local Development steps 1-6) with the Python package installed in `.venv` at the repo root. On macOS, install a double-click app for this checkout:
@@ -158,7 +109,10 @@ Open the app, go to Skirmish and pick a bot from a slot's AI dropdown. Each laun
 | Lobby name | Heading | Class |
 |------------|---------|-------|
 | Infantry Push | Custom | `ScriptedBot` (`openra_env/bots/infantry_push/`), no LLM |
+| MCP Tool Bot | Custom | `MCPBot` (`openra_env/bots/mcp_bot/`), a scripted build order played through the MCP tools, no LLM |
 | LLM (*model*) | LLM | `LLMBot` (`openra_env/bots/llm/`), using the model saved by `openra-rl config` |
+
+The MCP Tool Bot reads state with `get_units`, `get_buildings`, `get_production`, `get_economy` and `get_enemies`, which the lobby server does not offer yet, so it stops on its first turn.
 
 When the game starts it pauses, the engine runs `.venv/bin/openra-rl attach <type> --session <id>`, and play begins once the bot connects. Lobby games run at normal speed, stay open on the end screen, and stop the bot when you leave the game. Bot output is written to `~/Library/Application Support/OpenRA/Logs/rl-agent.log`. Lobby games never upload to the leaderboard.
 
@@ -182,25 +136,21 @@ class TurtleBot(ObservationBot):
         return OpenRAAction(commands=[])
 ```
 
+A bot that drives the game some other way subclasses `LobbyBot` and implements `play(server_url, session_id)`; the LLM and MCP bots do this to talk to the lobby server's MCP tools.
+
+A bot folder is a self-contained plugin: from the rest of `openra_env` it imports only `openra_env.bots.base` and `openra_env.models`, and anything else it needs (clients, prompts, helpers) lives in its folder. Nothing outside the folder imports from it. `tests/test_lobby_bots.py` enforces both rules for every folder.
+
 Restart the game and it appears in the AI dropdown.
 
 ## Configuration
 
-OpenRA-RL uses a unified YAML config system. Settings are resolved with this precedence:
+The game server uses a unified YAML config system. Settings are resolved with this precedence:
 
-**CLI flags > Environment variables > Config file > Built-in defaults**
+**Environment variables > Config file > Built-in defaults**
 
 ### Config file
 
-Copy and edit the default config:
-
-```bash
-cp config.yaml my-config.yaml
-# Edit my-config.yaml, then:
-python examples/llm_agent.py --config my-config.yaml
-```
-
-Key sections:
+The server reads `config.yaml` from its working directory, or from the repo root. Key sections:
 
 ```yaml
 game:
@@ -217,12 +167,6 @@ planning:
   enabled: true                   # Pre-game planning phase
   max_turns: 10                   # Max planning turns
   max_time_s: 60.0                # Planning time limit
-
-llm:
-  base_url: "https://openrouter.ai/api/v1/chat/completions"
-  model: "qwen/qwen3-coder-next"
-  max_tokens: 1500
-  temperature: null               # null = provider default
 
 tools:
   categories:                     # Toggle tool groups on/off
@@ -241,29 +185,18 @@ alerts:
   # ... see config.yaml for all alerts
 ```
 
-### Example configs
-
-| File | Use case |
-|------|----------|
-| `examples/config-openrouter.yaml` | Cloud LLM via OpenRouter (Claude, GPT, etc.) |
-| `examples/config-ollama.yaml` | Local LLM via Ollama |
-| `examples/config-lmstudio.yaml` | Local LLM via LM Studio |
-| `examples/config-minimal.yaml` | Reduced tool set for limited-context models |
-
 ### Environment variables
 
 | Variable | Config path | Description |
 |----------|-------------|-------------|
-| `OPENROUTER_API_KEY` | `llm.api_key` | API key for OpenRouter |
-| `LLM_API_KEY` | `llm.api_key` | Generic LLM API key (overrides OpenRouter key) |
-| `LLM_BASE_URL` | `llm.base_url` | LLM endpoint URL |
-| `LLM_MODEL` | `llm.model` | Model identifier |
 | `BOT_TYPE` | `opponent.bot_type` | AI difficulty: easy, normal, hard |
 | `OPENRA_PATH` | `game.openra_path` | Path to OpenRA installation |
 | `RECORD_REPLAYS` | `game.record_replays` | Save replay files (true/false) |
 | `PLANNING_ENABLED` | `planning.enabled` | Enable planning phase (true/false) |
 
 ## Using Local Models
+
+The LLM lobby bot uses the provider and model saved by `openra-rl config` in `~/.openra-rl/config.yaml`.
 
 ### Ollama
 
@@ -278,8 +211,8 @@ PARAMETER num_ctx 32768
 EOF
 ollama create qwen3-32k -f /tmp/Modelfile
 
-# Run
-openra-rl play --provider ollama --model qwen3-32k
+# Choose Ollama and enter qwen3-32k as the model
+openra-rl config
 ```
 
 > **Note:** Not all Ollama models support tool calling. Check with `ollama show <model>` — the template must include a `tools` block. Models known to work: `qwen3:32b`, `qwen3:4b`.
@@ -287,11 +220,7 @@ openra-rl play --provider ollama --model qwen3-32k
 ### LM Studio
 
 1. Load a model in LM Studio and start the local server (default port 1234)
-2. Run:
-
-```bash
-openra-rl play --provider lmstudio --model <model-name>
-```
+2. Run `openra-rl config`, choose LM Studio and enter the model name
 
 ## Docker
 
@@ -310,17 +239,10 @@ openra-rl server stop               # Stop container
 | Service | Command | Description |
 |---------|---------|-------------|
 | `openra-rl` | `docker compose up openra-rl` | Headless game server (ports 8000, 9999) |
-| `agent` | `docker compose up agent` | LLM agent (requires `OPENROUTER_API_KEY`) |
-| `mcp-bot` | `docker compose run mcp-bot` | MCP bot |
-
-```bash
-# LLM agent via Docker Compose
-OPENROUTER_API_KEY=sk-or-... docker compose up agent
-```
 
 ### Replays
 
-After each game, replays are automatically copied to `~/.openra-rl/replays/`. Watch them in your browser:
+`openra-rl replay copy` copies replays from the server container to `~/.openra-rl/replays/`. Watch them in your browser:
 
 ```bash
 openra-rl replay watch              # Watch the latest replay (opens browser via VNC)
@@ -441,13 +363,9 @@ game:
 
 Use `headless: true` for agent training and CI. Use `headless: false` only if you want to watch the game in a live OpenRA window (requires a display and SDL2).
 
-### 8. Run the agent
+### 8. Play
 
-```bash
-openra-rl play --local --provider ollama --model qwen3:32b
-```
-
-### Start the server manually (optional)
+Pick a bot in OpenRA's skirmish lobby (see [Lobby Bots](#lobby-bots)), or start the server and connect your own agent to port 8000:
 
 ```bash
 python openra_env/server/app.py
@@ -487,7 +405,7 @@ Each tick, the agent receives structured game state:
 
 ## MCP Tools
 
-The LLM agent interacts through 48 MCP (Model Context Protocol) tools organized into categories:
+The LLM bot and MCP clients interact through 48 MCP (Model Context Protocol) tools organized into categories:
 
 | Category | Tools | Purpose |
 |----------|-------|---------|
@@ -509,30 +427,7 @@ Tools can be toggled per-category or individually via `config.yaml`.
 
 ## Benchmark & Leaderboard
 
-Game results are automatically submitted to the [OpenRA-Bench leaderboard](https://huggingface.co/spaces/openra-rl/OpenRA-Bench) after each game. Disable with `BENCH_UPLOAD=false` or `bench_upload: false` in config.
-
-### Agent identity
-
-Customize how your agent appears on the leaderboard:
-
-```bash
-# Environment variables
-AGENT_NAME="DeathBot-9000" AGENT_TYPE="RL" openra-rl play
-
-# Or in config.yaml
-agent:
-  agent_name: "DeathBot-9000"
-  agent_type: "RL"
-  agent_url: "https://github.com/user/deathbot"  # shown as link on leaderboard
-```
-
-| Variable | Config path | Description |
-|----------|-------------|-------------|
-| `AGENT_NAME` | `agent.agent_name` | Display name (default: model name) |
-| `AGENT_TYPE` | `agent.agent_type` | Scripted / LLM / RL (default: auto-detect) |
-| `AGENT_URL` | `agent.agent_url` | GitHub/project URL shown on leaderboard |
-| `BENCH_UPLOAD` | `agent.bench_upload` | Auto-upload after each game (default: true) |
-| `BENCH_URL` | `agent.bench_url` | Leaderboard URL |
+Submit game results to the [OpenRA-Bench leaderboard](https://huggingface.co/spaces/openra-rl/OpenRA-Bench) with `openra-rl bench submit`.
 
 ### Manual submission
 
@@ -545,7 +440,7 @@ openra-rl bench submit result.json --replay game.orarep --agent-name "MyBot"
 
 ### Custom agents
 
-If you're building your own agent (RL, CNN, multi-agent, etc.) that doesn't use the built-in LLM agent, use `build_bench_export()` to create a leaderboard submission from a final observation:
+If you're building your own agent (RL, CNN, multi-agent, etc.), use `build_bench_export()` to create a leaderboard submission from a final observation:
 
 ```python
 from openra_env.bench_export import build_bench_export
@@ -575,6 +470,7 @@ OpenRA-RL/
 ├── OpenRA/                     # Game engine (git submodule, C#)
 ├── openra_env/                 # Python package
 │   ├── cli/                    #   CLI entry point (openra-rl command)
+│   ├── bots/                   #   Lobby bot plugins, one folder per bot
 │   ├── mcp_server.py           #   Standard MCP server (stdio transport)
 │   ├── client.py               #   WebSocket client
 │   ├── config.py               #   Unified YAML configuration
@@ -591,19 +487,13 @@ OpenRA-RL/
 │   │   ├── bridge_client.py    #     Async gRPC client
 │   │   └── openra_process.py   #     OpenRA subprocess manager
 │   └── generated/              #   Auto-generated protobuf stubs
-├── examples/
-│   ├── scripted_bot.py         #   Hardcoded strategy bot
-│   ├── mcp_bot.py              #   MCP tool-based bot
-│   ├── llm_agent.py            #   LLM-powered agent
-│   └── config-*.yaml           #   Example configs (ollama, lmstudio, openrouter, minimal)
 ├── skill/                      # OpenClaw skill definition
 ├── proto/                      # Protobuf definitions (rl_bridge.proto)
 ├── tests/                      # Test suite
 ├── .github/workflows/          # CI, Docker publish, PyPI publish
 ├── config.yaml                 # Default configuration
 ├── docker-compose.yaml         # Service orchestration
-├── Dockerfile                  # Game server image
-└── Dockerfile.agent            # Lightweight agent image
+└── Dockerfile                  # Game server image
 ```
 
 ## Ecosystem

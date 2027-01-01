@@ -1,39 +1,13 @@
-#!/usr/bin/env python3
-"""MCP tool-based Red Alert bot that plays entirely through MCP tools.
+import logging
+from typing import Any
 
-Validates the full MCP integration path: tool discovery, game knowledge
-lookups, read tools for state, and action tools for commands. Uses
-OpenRAMCPClient to interact with the OpenRA-RL server via WebSocket.
+from openra_env.bots.base import LobbyBot
+from openra_env.bots.mcp_bot.mcp_ws_client import OpenRAMCPClient
 
-Exercises ALL 30 MCP tools:
-  - Read tools: get_game_state, get_economy, get_units, get_buildings,
-    get_enemies, get_production, get_map_info
-  - Knowledge tools: lookup_unit, lookup_building, lookup_tech_tree, lookup_faction,
-    get_faction_briefing, get_map_analysis, batch_lookup
-  - Action tools: advance, deploy_unit, build_structure, place_building,
-    build_unit, move_units, attack_move, attack_target, stop_units,
-    set_rally_point, guard_target, set_stance, sell_building, repair_building,
-    harvest, power_down, set_primary
-  - Replay tool: get_replay_path
-
-Usage:
-    docker run -p 8000:8000 openra-rl
-    python examples/mcp_bot.py --verbose
-"""
-
-import argparse
-import asyncio
-import json
-import sys
-from typing import Any, Optional
-
-# Line-buffered stdout so output is observable in real time
-sys.stdout.reconfigure(line_buffering=True)
-
-from openra_env.mcp_ws_client import OpenRAMCPClient
+logger = logging.getLogger(__name__)
 
 
-class MCPBot:
+class MCPBot(LobbyBot):
     """State-machine bot that plays Red Alert using MCP tool calls.
 
     Phases:
@@ -45,6 +19,13 @@ class MCPBot:
         sustain     - Repair, sell damaged, power management
     """
 
+    lobby_type = "mcp-bot"
+    lobby_category = "Custom"
+
+    @classmethod
+    def lobby_name(cls) -> str:
+        return "MCP Tool Bot"
+
     BARRACKS_TYPES = {"tent", "barr"}
     WAR_FACTORY_TYPES = {"weap"}
     BUILD_ORDER = ["powr", "barracks", "proc", "weap", "powr"]
@@ -52,11 +33,11 @@ class MCPBot:
     GUARD_COUNT = 2
     COMBAT_TYPES = {"e1", "e2", "e3", "e4", "1tnk", "2tnk", "3tnk", "arty", "jeep", "apc"}
     INFANTRY_TYPES = {"e1", "e2", "e3", "e4"}
+    MAX_TURNS = 3000
 
-    def __init__(self, env: OpenRAMCPClient, verbose: bool = False, no_planning: bool = False):
-        self.env = env
-        self.verbose = verbose
-        self.no_planning = no_planning
+    def __init__(self):
+        self.env = None
+        self.session_id = ""
         self.phase = "startup"
         self.build_index = 0
         self.placement_count = 0
@@ -70,6 +51,21 @@ class MCPBot:
         self._primary_set: set[int] = set()
         self._apc_trained = False
         self._tools_exercised: set[str] = set()
+        self._planning_strategy = ""
+
+    async def play(self, server_url: str, session_id: str):
+        self.session_id = session_id
+        logger.info(f"{session_id}: MCPBot connecting to {server_url}")
+        async with OpenRAMCPClient(base_url=server_url, message_timeout_s=300.0) as env:
+            self.env = env
+            await env.reset()
+            tools = await env.list_tools()
+            logger.info(f"{session_id}: Discovered {len(tools)} MCP tools")
+            result = await self.run(self.MAX_TURNS)
+        final = result["final_state"]
+        military = final.get("military", {})
+        logger.info(f"{session_id}: Game finished turns={result['turns']} result={final.get('result', '')!r} tick={final.get('tick')} kills={military.get('units_killed', 0)} "
+                    f"losses={military.get('units_lost', 0)} planning={bool(result['planning_strategy'])} tools_exercised={result['tools_count']}/{len(tools)}")
 
     async def call(self, tool_name: str, **kwargs: Any) -> Any:
         """Call an MCP tool and track which tools have been exercised."""
@@ -78,8 +74,7 @@ class MCPBot:
         return result
 
     def _log(self, msg: str):
-        if self.verbose:
-            print(f"  [MCPBot] {msg}")
+        logger.info(f"{self.session_id}: {msg}")
 
     # ── Main loop ─────────────────────────────────────────────────
 
@@ -112,65 +107,57 @@ class MCPBot:
             "replay": replay,
             "tools_exercised": sorted(self._tools_exercised),
             "tools_count": len(self._tools_exercised),
-            "planning_strategy": getattr(self, "_planning_strategy", ""),
+            "planning_strategy": self._planning_strategy,
         }
 
     # ── Startup: knowledge tools ──────────────────────────────────
 
     async def _startup(self):
         """Run planning phase and look up game knowledge at game start."""
-        if self.no_planning:
-            self._log("=== Startup: Planning DISABLED ===")
-            # Use bulk knowledge tool instead of individual lookups
+        self._log("=== Startup: Planning Phase ===")
+
+        # Try the planning phase
+        planning = await self.call("start_planning_phase")
+        if planning.get("planning_active"):
+            self._log(f"Planning active — opponent: {planning.get('opponent_summary', '')[:120]}")
+
+            # Use bulk tools for efficient research
             briefing = await self.call("get_faction_briefing")
             self._log(f"Faction briefing: {briefing.get('side', '?')}, "
                       f"{len(briefing.get('units', {}))} units, "
                       f"{len(briefing.get('buildings', {}))} buildings")
-        else:
-            self._log("=== Startup: Planning Phase ===")
 
-            # Try the planning phase
-            planning = await self.call("start_planning_phase")
-            if planning.get("planning_active"):
-                self._log(f"Planning active — opponent: {planning.get('opponent_summary', '')[:120]}")
+            map_analysis = await self.call("get_map_analysis")
+            self._log(f"Map analysis: {map_analysis.get('map_type', '?')}, "
+                      f"{len(map_analysis.get('resource_patches', []))} resource patches")
 
-                # Use bulk tools for efficient research
-                briefing = await self.call("get_faction_briefing")
-                self._log(f"Faction briefing: {briefing.get('side', '?')}, "
-                          f"{len(briefing.get('units', {}))} units, "
-                          f"{len(briefing.get('buildings', {}))} buildings")
+            intel = await self.call("get_opponent_intel")
+            aggressiveness = intel.get("aggressiveness", "unknown")
+            self._log(f"Opponent aggressiveness: {aggressiveness}")
 
-                map_analysis = await self.call("get_map_analysis")
-                self._log(f"Map analysis: {map_analysis.get('map_type', '?')}, "
-                          f"{len(map_analysis.get('resource_patches', []))} resource patches")
-
-                intel = await self.call("get_opponent_intel")
-                aggressiveness = intel.get("aggressiveness", "unknown")
-                self._log(f"Opponent aggressiveness: {aggressiveness}")
-
-                # Formulate strategy based on opponent profile
-                if aggressiveness in ("high", "very_high"):
-                    strategy = (
-                        "Defensive opening: power plant, barracks, turrets at base entrance, "
-                        "then ore refinery for economy. Build war factory for tanks once stable. "
-                        "Scout early to find and deny enemy expansion."
-                    )
-                else:
-                    strategy = (
-                        "Rush opening: power plant, barracks, infantry rush while building "
-                        "ore refinery. Transition to tanks from war factory."
-                    )
-
-                result = await self.call("end_planning_phase", strategy=strategy)
-                self._planning_strategy = strategy
-                self._log(f"Planning complete: {result.get('planning_duration_seconds', '?')}s, strategy: {strategy[:80]}")
+            # Formulate strategy based on opponent profile
+            if aggressiveness in ("high", "very_high"):
+                strategy = (
+                    "Defensive opening: power plant, barracks, turrets at base entrance, "
+                    "then ore refinery for economy. Build war factory for tanks once stable. "
+                    "Scout early to find and deny enemy expansion."
+                )
             else:
-                # Planning disabled server-side
-                self._log(f"Planning: {planning.get('message', 'disabled')}")
-                briefing = await self.call("get_faction_briefing")
-                self._log(f"Faction briefing: {briefing.get('side', '?')}, "
-                          f"{len(briefing.get('units', {}))} units, "
-                          f"{len(briefing.get('buildings', {}))} buildings")
+                strategy = (
+                    "Rush opening: power plant, barracks, infantry rush while building "
+                    "ore refinery. Transition to tanks from war factory."
+                )
+
+            result = await self.call("end_planning_phase", strategy=strategy)
+            self._planning_strategy = strategy
+            self._log(f"Planning complete: {result.get('planning_duration_seconds', '?')}s, strategy: {strategy[:80]}")
+        else:
+            # Planning disabled server-side
+            self._log(f"Planning: {planning.get('message', 'disabled')}")
+            briefing = await self.call("get_faction_briefing")
+            self._log(f"Faction briefing: {briefing.get('side', '?')}, "
+                      f"{len(briefing.get('units', {}))} units, "
+                      f"{len(briefing.get('buildings', {}))} buildings")
 
         map_info = await self.call("get_map_info")
         self._log(f"Map: {map_info.get('map_name', '?')} ({map_info.get('width')}x{map_info.get('height')})")
@@ -207,7 +194,6 @@ class MCPBot:
         units = await self.call("get_units")
 
         has_cy = any(b["type"] == "fact" for b in buildings)
-        has_barracks = any(b["type"] in self.BARRACKS_TYPES for b in buildings)
         combat_units = [u for u in units if u["type"] in self.COMBAT_TYPES]
         non_guard = [u for u in combat_units if u["actor_id"] not in self._guards_assigned]
 
@@ -512,108 +498,10 @@ class MCPBot:
     def _print_status(self, turn: int, state: dict):
         eco = state.get("economy", {})
         power = eco.get("power_provided", 0) - eco.get("power_drained", 0)
-        print(
+        self._log(
             f"Turn {turn:4d} | Tick {state.get('tick', 0):5d} | "
             f"${eco.get('cash', 0):5d} | Pwr:{power:+d} | "
             f"Units:{state.get('own_units', 0)} | "
             f"Enemy:{state.get('visible_enemies', 0)} | "
             f"Bldgs:{state.get('own_buildings', 0)} | {self.phase}"
         )
-
-
-# ── Main ──────────────────────────────────────────────────────────
-
-
-async def run_mcp_bot(url: str, max_turns: int, verbose: bool, no_planning: bool = False):
-    """Connect to the OpenRA-RL server and play using MCP tools."""
-    print(f"Connecting to {url}...")
-
-    async with OpenRAMCPClient(base_url=url, message_timeout_s=300.0) as env:
-        print("Resetting environment (launching OpenRA)...")
-        await env.reset()
-
-        # Discover available tools
-        tools = await env.list_tools()
-        tool_names = sorted(t.name for t in tools)
-        print(f"Discovered {len(tools)} MCP tools: {tool_names}")
-
-        # Run bot
-        bot = MCPBot(env, verbose=verbose, no_planning=no_planning)
-        result = bot.run(max_turns)
-        if asyncio.iscoroutine(result):
-            result = await result
-
-        # Final report
-        print()
-        print("=" * 70)
-        final = result["final_state"]
-        print(f"Game finished after {result['turns']} turns")
-        if final.get("done"):
-            print(f"Result: {final.get('result', '?').upper()}")
-
-        # Score card
-        mil = final.get("military", {})
-        eco = final.get("economy", {})
-        planning = result.get("planning_strategy", "")
-        print()
-        print("--- SCORECARD ---")
-        print(f"  Planning:         {'ON — ' + planning if planning else 'OFF'}")
-        print(f"  Ticks played:     {final.get('tick', '?')}")
-        print(f"  Units killed:     {mil.get('units_killed', 0)} (value: ${mil.get('kills_cost', 0)})")
-        print(f"  Units lost:       {mil.get('units_lost', 0)} (value: ${mil.get('deaths_cost', 0)})")
-        print(f"  Buildings killed: {mil.get('buildings_killed', 0)}")
-        print(f"  Buildings lost:   {mil.get('buildings_lost', 0)}")
-        print(f"  Army value:       ${mil.get('army_value', 0)}")
-        print(f"  Assets value:     ${mil.get('assets_value', 0)}")
-        print(f"  Experience:       {mil.get('experience', 0)}")
-        print(f"  Orders issued:    {mil.get('order_count', 0)}")
-        print(f"  Cash remaining:   ${eco.get('cash', 0)}")
-        print(f"  K/D cost ratio:   {mil.get('kills_cost', 0) / max(mil.get('deaths_cost', 1), 1):.2f}")
-        print()
-
-        print(f"Tools exercised: {result['tools_count']}/{len(tools)}")
-        print(f"  {result['tools_exercised']}")
-        if result.get("replay", {}).get("path"):
-            print(f"Replay: {result['replay']['path']}")
-        print("=" * 70)
-
-
-def main():
-    parser = argparse.ArgumentParser(description="MCP tool-based Red Alert bot")
-    parser.add_argument(
-        "--url",
-        default="http://localhost:8000",
-        help="OpenRA-RL server URL (default: http://localhost:8000)",
-    )
-    parser.add_argument(
-        "--max-turns",
-        type=int,
-        default=3000,
-        help="Maximum turns before stopping (default: 3000)",
-    )
-    parser.add_argument(
-        "--verbose",
-        action="store_true",
-        help="Print detailed bot decisions",
-    )
-    parser.add_argument(
-        "--no-planning",
-        action="store_true",
-        help="Disable planning phase (for comparison runs)",
-    )
-    args = parser.parse_args()
-
-    try:
-        asyncio.run(run_mcp_bot(args.url, args.max_turns, args.verbose, no_planning=args.no_planning))
-    except KeyboardInterrupt:
-        print("\nInterrupted by user")
-        sys.exit(0)
-    except ConnectionRefusedError:
-        print(f"\nCould not connect to {args.url}")
-        print("Is the OpenRA-RL server running?")
-        print("  docker run -p 8000:8000 openra-rl")
-        sys.exit(1)
-
-
-if __name__ == "__main__":
-    main()

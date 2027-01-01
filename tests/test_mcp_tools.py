@@ -628,20 +628,20 @@ class TestScriptedBotNewActions:
     """Test that the scripted bot has the new Sprint 5 action handlers."""
 
     def test_power_management_handler_exists(self):
-        from examples.scripted_bot import ScriptedBot
+        from openra_env.bots.infantry_push.infantry_push import ScriptedBot
         bot = ScriptedBot()
         assert hasattr(bot, "_handle_power_management")
         assert hasattr(bot, "_powered_down")
 
     def test_set_primary_handler_exists(self):
-        from examples.scripted_bot import ScriptedBot
+        from openra_env.bots.infantry_push.infantry_push import ScriptedBot
         bot = ScriptedBot()
         assert hasattr(bot, "_handle_set_primary")
         assert hasattr(bot, "_primary_set")
 
     def test_power_management_no_action_when_positive(self):
         """No power down when power balance is positive."""
-        from examples.scripted_bot import ScriptedBot
+        from openra_env.bots.infantry_push.infantry_push import ScriptedBot
         from openra_env.models import OpenRAObservation, EconomyInfo, BuildingInfoModel
 
         bot = ScriptedBot()
@@ -654,7 +654,7 @@ class TestScriptedBotNewActions:
 
     def test_power_management_powers_down_when_negative(self):
         """Powers down non-essential building when power balance is negative."""
-        from examples.scripted_bot import ScriptedBot
+        from openra_env.bots.infantry_push.infantry_push import ScriptedBot
         from openra_env.models import OpenRAObservation, EconomyInfo, BuildingInfoModel
 
         bot = ScriptedBot()
@@ -669,7 +669,7 @@ class TestScriptedBotNewActions:
 
     def test_set_primary_with_multiple_barracks(self):
         """Sets primary on newest barracks when 2+ exist."""
-        from examples.scripted_bot import ScriptedBot
+        from openra_env.bots.infantry_push.infantry_push import ScriptedBot
         from openra_env.models import OpenRAObservation, BuildingInfoModel
 
         bot = ScriptedBot()
@@ -686,7 +686,7 @@ class TestScriptedBotNewActions:
 
     def test_set_primary_not_with_single_barracks(self):
         """No set_primary when only one barracks exists."""
-        from examples.scripted_bot import ScriptedBot
+        from openra_env.bots.infantry_push.infantry_push import ScriptedBot
         from openra_env.models import OpenRAObservation, BuildingInfoModel
 
         bot = ScriptedBot()

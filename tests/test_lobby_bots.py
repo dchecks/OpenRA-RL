@@ -10,6 +10,7 @@ from openra_env.bots import BOTS_DIR, LOBBY_BOTS, lobby_bot_classes, lobby_fluen
 from openra_env.bots.base import LobbyBot, ObservationBot
 from openra_env.bots.infantry_push.infantry_push import ScriptedBot
 from openra_env.bots.llm.llm import LLMBot
+from openra_env.bots.mcp_bot.mcp_bot import MCPBot
 from openra_env.models import OpenRAAction
 
 
@@ -35,6 +36,7 @@ def test_bots_register_themselves_by_their_lobby_type():
     # Requirement: a bot is registered in one place, its own class; the registry is built from LobbyBot subclasses.
     assert LOBBY_BOTS["rl-agent"] is LLMBot
     assert LOBBY_BOTS["scripted-agent"] is ScriptedBot
+    assert LOBBY_BOTS["mcp-bot"] is MCPBot
 
 
 def test_abstract_bases_without_a_lobby_type_are_found_but_not_registered():
@@ -51,6 +53,7 @@ def test_generated_lobby_rules_list_every_registered_bot_by_its_name_key_and_cat
     assert rules.startswith("Player:\n")
     assert "\tExternalBotBridge@rl-agent:\n\t\tName: bot-lobby-rl-agent.name\n\t\tType: rl-agent\n\t\tCategory: LLM\n" in rules
     assert "\tExternalBotBridge@scripted-agent:\n\t\tName: bot-lobby-scripted-agent.name\n\t\tType: scripted-agent\n\t\tCategory: Custom\n" in rules
+    assert "\tExternalBotBridge@mcp-bot:\n\t\tName: bot-lobby-mcp-bot.name\n\t\tType: mcp-bot\n\t\tCategory: Custom\n" in rules
 
 
 def test_generated_fluent_gives_each_bot_its_own_name():
@@ -60,6 +63,7 @@ def test_generated_fluent_gives_each_bot_its_own_name():
 
     assert "bot-lobby-rl-agent =\n    .name = LLM (test-model)\n" in fluent
     assert "bot-lobby-scripted-agent =\n    .name = Infantry Push\n" in fluent
+    assert "bot-lobby-mcp-bot =\n    .name = MCP Tool Bot\n" in fluent
 
 
 @pytest.mark.asyncio
@@ -79,6 +83,35 @@ async def test_observation_bot_steps_with_its_decisions_until_done():
     env.reset.assert_awaited_once()
     assert env.step.await_count == 3
     assert bot.decisions == 3
+
+
+@pytest.mark.asyncio
+async def test_mcp_bot_plays_through_the_attach_servers_tools_until_the_game_is_over():
+    # Requirement: the MCP tool bot connects to the attach server, plans through the planning tools, then runs its state machine until the game reports done.
+    responses = {
+        "start_planning_phase": {"planning_active": True, "opponent_summary": "Normal AI"},
+        "get_opponent_intel": {"aggressiveness": "high"},
+        "end_planning_phase": {"planning_complete": True},
+        "get_game_state": {"done": True, "result": "win", "tick": 900},
+    }
+    env = MagicMock()
+    env.reset = AsyncMock(return_value={})
+    env.list_tools = AsyncMock(return_value=[])
+    env.call_tool = AsyncMock(side_effect=lambda name, **kwargs: responses.get(name, {}))
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=env)
+    client.__aexit__ = AsyncMock(return_value=False)
+    bot = MCPBot()
+
+    with patch("openra_env.bots.mcp_bot.mcp_bot.OpenRAMCPClient", return_value=client):
+        await bot.play("http://127.0.0.1:1", "test-session")
+
+    called = [call.args[0] for call in env.call_tool.await_args_list]
+    env.reset.assert_awaited_once()
+    assert called[:5] == ["start_planning_phase", "get_faction_briefing", "get_map_analysis", "get_opponent_intel", "end_planning_phase"]
+    assert called.count("advance") == 0
+    assert env.call_tool.await_args_list[4].kwargs["strategy"].startswith("Defensive opening")
+    assert called[-2:] == ["get_game_state", "get_replay_path"]
 
 
 def test_llm_warm_up_loads_the_saved_ollama_model_and_keeps_it_loaded():
@@ -137,6 +170,7 @@ def test_every_lobby_bot_lives_in_its_own_folder():
 
     assert LOBBY_BOTS["scripted-agent"].__module__ == "openra_env.bots.infantry_push.infantry_push"
     assert LOBBY_BOTS["rl-agent"].__module__ == "openra_env.bots.llm.llm"
+    assert LOBBY_BOTS["mcp-bot"].__module__ == "openra_env.bots.mcp_bot.mcp_bot"
     assert all(len(parts) == 4 and parts[2] == parts[3] for parts in modules)
     assert "openra_env.bots.llm.telemetry" not in {bot_class.__module__ for bot_class in LOBBY_BOTS.values()}
 
@@ -188,7 +222,7 @@ def test_plugins_import_only_the_bot_base_and_models_from_the_package():
         for path in sorted(plugin_dir.rglob("*.py")):
             violations += [f"{path.relative_to(PACKAGE_DIR)}: {name}" for name in sorted(package_imports(path)) if not any(within(name, root) or within(root, name) for root in roots)]
 
-    assert {"infantry_push", "dan_bot", "llm"} <= {plugin_dir.name for plugin_dir in PLUGIN_DIRS}
+    assert {"infantry_push", "dan_bot", "llm", "mcp_bot"} <= {plugin_dir.name for plugin_dir in PLUGIN_DIRS}
     assert "openra_env.bots.base" in package_imports(BOTS_DIR / "llm" / "llm.py")
     assert violations == []
 
