@@ -304,6 +304,7 @@ class TestMCPReadTools:
 
         # Planning phase attributes (required by get_game_state)
         env._planning_active = False
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = True
         env._planning_max_turns = 10
@@ -710,6 +711,7 @@ class TestProductionValidation:
 
         # Stub attributes needed by the tools
         env._planning_active = False
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -901,6 +903,8 @@ class TestOreCapAlert:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -1013,6 +1017,8 @@ class TestWaterBuildingGuard:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -1268,6 +1274,8 @@ class TestBuildUnitFundsCheck:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -1359,6 +1367,8 @@ class TestStalledProductionAlert:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -1491,6 +1501,8 @@ class TestBuildingStuckAlertText:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -1574,6 +1586,8 @@ class TestUnderAttackAlertCap:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -1820,6 +1834,8 @@ class TestPrereqDiagnosis:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -1941,6 +1957,8 @@ class TestUnitFeedback:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -2184,6 +2202,8 @@ class TestBatchValidation:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -2410,6 +2430,7 @@ class TestTerrainNote:
         from fastmcp import FastMCP
         mcp = FastMCP("openra-test")
         env._planning_active = False
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -2456,6 +2477,7 @@ class TestTerrainNote:
         from fastmcp import FastMCP
         mcp = FastMCP("openra-test")
         env._planning_active = False
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -2492,6 +2514,8 @@ class TestAdvanceClamping:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -2594,6 +2618,7 @@ def _make_env_with_tools(obs_dict):
     env._last_obs = obs_dict
     env._refresh_obs = lambda: None
     env._planning_active = False
+    env._planning_completed = False
     env._planning_strategy = ""
     env._planning_enabled = False
     env._planning_max_turns = 10
@@ -4036,6 +4061,7 @@ class TestRenderMinimap:
         mcp = FastMCP("openra-test")
         env._register_tools(mcp)
         env._planning_active = False
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = True
         env._planning_max_turns = 10
@@ -4080,6 +4106,7 @@ class TestRenderMinimap:
         mcp = FastMCP("openra-test")
         env._register_tools(mcp)
         env._planning_active = False
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = True
         env._planning_max_turns = 10
@@ -4204,6 +4231,8 @@ class TestActorValidation:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -4595,6 +4624,8 @@ class TestEmptyProductionValidation:
         mcp = FastMCP("openra-test")
 
         env._planning_active = False
+
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = False
         env._planning_max_turns = 10
@@ -4798,6 +4829,7 @@ class TestExplorationPercent:
         mcp = FastMCP("openra-test")
         env._register_tools(mcp)
         env._planning_active = False
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = True
         env._planning_max_turns = 10
@@ -4910,6 +4942,7 @@ class TestRewardVectorAccumulation:
         mcp = FastMCP("openra-test")
         env._register_tools(mcp)
         env._planning_active = False
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = True
         env._planning_max_turns = 10
@@ -4949,6 +4982,7 @@ class TestRewardVectorAccumulation:
         mcp = FastMCP("openra-test")
         env._register_tools(mcp)
         env._planning_active = False
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = True
         env._planning_max_turns = 10
@@ -5009,6 +5043,7 @@ class TestStartPlanningRewardDimensions:
         env._accumulated_reward_vector = {}
         mcp = FastMCP("openra-test")
         env._planning_active = False
+        env._planning_completed = False
         env._planning_strategy = ""
         env._planning_enabled = True
         env._planning_max_turns = 10

@@ -188,3 +188,35 @@ def test_lobby_bots_are_never_offered_surrender(MockBridge, MockProcess):
 
     assert "surrender" not in get_tool_names(env.mcp_server)
     assert "advance" in get_tool_names(env.mcp_server)
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_briefing_lists_what_it_can_build_without_ships_on_a_dry_map(MockBridge, MockProcess):
+    # Requirement: the LLM is told its faction's real buildings and units (English name and id), so it doesn't invent units; no naval options on a map without water.
+    env = _attached_env()
+    env.reset()
+
+    briefing = env._briefing()
+
+    assert "Power Plant (powr)" in briefing
+    assert "Rifle Infantry (e1)" in briefing
+    assert "Naval Yard (syrd)" not in briefing
+    assert "Destroyer (dd)" not in briefing
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_planning_cannot_restart_once_the_game_has_started(MockBridge, MockProcess):
+    # Requirement: after the one planning reply the game runs; the LLM cannot re-enter planning on its first (or any later) turn.
+    from tests.conftest import get_tool_fn
+
+    env = _attached_env()
+    env.reset()
+    env._planning_completed = True
+
+    result = get_tool_fn(env.mcp_server, "start_planning_phase")()
+
+    assert result["planning_complete"] is True
+    assert "error" in result
+    assert env._planning_active is False

@@ -155,6 +155,7 @@ class TestPlanningTools:
         env._planning_max_turns = 10
         env._planning_max_time_s = 60.0
         env._planning_active = False
+        env._planning_completed = False
         env._planning_start_time = 0.0
         env._planning_turns_used = 0
         env._planning_strategy = ""
@@ -461,6 +462,7 @@ class TestBulkKnowledgeTools:
         env._planning_max_turns = 10
         env._planning_max_time_s = 60.0
         env._planning_active = False
+        env._planning_completed = False
         env._planning_start_time = 0.0
         env._planning_turns_used = 0
         env._planning_strategy = ""

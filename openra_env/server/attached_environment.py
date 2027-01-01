@@ -1,7 +1,7 @@
 import logging
 
 from openra_env.config import ToolsConfig, load_config
-from openra_env.game_data import get_faction_info
+from openra_env.game_data import WATER_BUILDINGS, get_faction_info, get_unit_stats
 from openra_env.models import ActionType, CommandModel
 from openra_env.naming import describe
 from openra_env.server.bridge_client import observation_to_dict
@@ -52,6 +52,13 @@ class AttachedOpenRAEnvironment(OpenRAEnvironment):
         base = analysis.get("base_position", {})
         starting = ", ".join(f"{describe(item['type'])} at ({item['cell_x']},{item['cell_y']})" for item in obs.get("units", []) + obs.get("buildings", []))
         lines.append(f"Your start: base around cell ({base.get('x')},{base.get('y')}); you have {starting or 'nothing'}.")
+        buildings = faction_info.get("available_buildings", [])
+        units = faction_info.get("available_units", [])
+        if not analysis.get("has_water"):
+            buildings = [code for code in buildings if code not in WATER_BUILDINGS]
+            units = [code for code in units if (get_unit_stats(code) or {}).get("category") != "ship"]
+        lines.append("Buildings you can build: " + ", ".join(describe(code) for code in buildings))
+        lines.append("Units you can build: " + ", ".join(describe(code) for code in units))
 
         lines.append("Players in this game:")
         for player in players:

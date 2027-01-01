@@ -304,6 +304,7 @@ class OpenRAEnvironment(MCPEnvironment):
         self._planning_max_turns = cfg.planning.max_turns
         self._planning_max_time_s = cfg.planning.max_time_s
         self._planning_active = False
+        self._planning_completed = False
         self._planning_start_time: float = 0.0
         self._planning_turns_used: int = 0
         self._planning_strategy: str = ""
@@ -1052,6 +1053,13 @@ class OpenRAEnvironment(MCPEnvironment):
                     "message": "Planning phase is disabled. Proceed directly to gameplay.",
                 }
 
+            if env._planning_completed:
+                return {
+                    "error": "Planning is over and the game is running. Issue orders now.",
+                    "planning_complete": True,
+                    "strategy": env._planning_strategy,
+                }
+
             if env._planning_active:
                 return {
                     "error": "Planning phase already active.",
@@ -1170,6 +1178,7 @@ class OpenRAEnvironment(MCPEnvironment):
 
             elapsed = time.time() - env._planning_start_time
             env._planning_active = False
+            env._planning_completed = True
             env._planning_strategy = strategy.strip() if strategy else ""
             env._planning_turns_used = env._planning_turns_used
             env._state.planning_strategy = env._planning_strategy
@@ -2844,6 +2853,7 @@ class OpenRAEnvironment(MCPEnvironment):
         self._attempted_placements.clear()
         self._placement_results.clear()
         self._planning_active = False
+        self._planning_completed = False
         self._planning_start_time = 0.0
         self._planning_turns_used = 0
         self._planning_strategy = ""
