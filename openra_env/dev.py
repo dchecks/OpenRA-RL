@@ -1,9 +1,7 @@
 import argparse
 import logging
 import os
-import signal
 import subprocess
-import sys
 import threading
 from pathlib import Path
 
@@ -14,12 +12,29 @@ DOTNET = Path.home() / ".dotnet" / "dotnet"
 MAP = "mass-confliction.oramap"
 DEV_SLOT = "Multi0"
 OPPONENT = "Multi1:normal"
+GAME_WATCHDOG = 'read line; kill -TERM "$0" 2>/dev/null; sleep 3; kill -KILL "$0" 2>/dev/null'
 
 logger = logging.getLogger("dev")
 
 
-def stop_on_terminate(signum: int, frame: object):
-    sys.exit(0)
+def start_game(bot_type: str) -> subprocess.Popen:
+    command = [str(DOTNET), str(ENGINE_DIR / "bin" / "OpenRA.dll"), f"Engine.EngineDir={ENGINE_DIR}", "Game.Mod=ra",
+               f"Launch.Map={MAP}", f"Launch.Bots={DEV_SLOT}:{bot_type},{OPPONENT}", f"Launch.DevBot={DEV_SLOT}"]
+    logger.info(f"Starting game map={MAP} bot={bot_type} slot={DEV_SLOT} opponent={OPPONENT}")
+    return subprocess.Popen(command, cwd=ENGINE_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def watch_game(game: subprocess.Popen) -> subprocess.Popen:
+    watchdog = subprocess.Popen(["/bin/sh", "-c", GAME_WATCHDOG, str(game.pid)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    logger.info(f"Game pid={game.pid} closes when this run ends watchdog={watchdog.pid}")
+
+    def exit_when_game_closes():
+        code = game.wait()
+        logger.info(f"Game closed code={code}, exiting")
+        os._exit(0)
+
+    threading.Thread(target=exit_when_game_closes, daemon=True).start()
+    return watchdog
 
 
 def main():
@@ -29,24 +44,11 @@ def main():
 
     configure_bot_logging()
     cmd_sync_bots(str(ENGINE_DIR))
-    command = [str(DOTNET), str(ENGINE_DIR / "bin" / "OpenRA.dll"), f"Engine.EngineDir={ENGINE_DIR}", "Game.Mod=ra",
-               f"Launch.Map={MAP}", f"Launch.Bots={DEV_SLOT}:{args.bot_type},{OPPONENT}", f"Launch.DevBot={DEV_SLOT}"]
-    logger.info(f"Starting game map={MAP} bot={args.bot_type} slot={DEV_SLOT} opponent={OPPONENT}")
-    game = subprocess.Popen(command, cwd=ENGINE_DIR)
-
-    def exit_when_game_closes():
-        code = game.wait()
-        logger.info(f"Game closed code={code}, exiting")
-        os._exit(0)
-
-    threading.Thread(target=exit_when_game_closes, daemon=True).start()
-    signal.signal(signal.SIGTERM, stop_on_terminate)
-    try:
-        serve_and_play(args.bot_type, "")
-    finally:
-        if game.poll() is None:
-            logger.info("Stopping the game")
-            game.terminate()
+    game = start_game(args.bot_type)
+    watchdog = watch_game(game)
+    serve_and_play(args.bot_type, "")
+    logger.info(f"Bot finished; the run ends when the game closes watchdog={watchdog.pid}")
+    game.wait()
 
 
 if __name__ == "__main__":
