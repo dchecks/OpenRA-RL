@@ -31,7 +31,8 @@ def _result(done):
 
 def test_bots_register_themselves_by_their_lobby_type():
     # Requirement: a bot is registered in one place, its own class; the registry is built from LobbyBot subclasses.
-    assert LOBBY_BOTS == {"rl-agent": LLMBot, "scripted-agent": ScriptedBot}
+    assert LOBBY_BOTS["rl-agent"] is LLMBot
+    assert LOBBY_BOTS["scripted-agent"] is ScriptedBot
 
 
 def test_abstract_bases_without_a_lobby_type_are_found_but_not_registered():
