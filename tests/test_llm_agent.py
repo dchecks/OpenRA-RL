@@ -1,8 +1,13 @@
 """Tests for llm_agent helper functions."""
 
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
 from openra_env.bots.llm.agent import LLMConfig, _format_llm_api_error, _sanitize_messages
+from openra_env.bots.llm.memory import GameMemory
+from tests.test_attached_environment import _attached_env
 
 
 class TestSanitizeMessages:
@@ -225,3 +230,52 @@ class TestRunAgentPreflightAbort:
         assert "Aborting before game launch (no match started)." in out
         assert "Resetting environment (launching OpenRA)..." not in out
         assert client_constructed is False
+
+
+class TestMemoryOpponent:
+
+    @pytest.mark.asyncio
+    @patch("openra_env.server.openra_environment.OpenRAProcessManager")
+    @patch("openra_env.server.openra_environment.BridgeClient")
+    async def test_memory_records_the_lobby_enemy_players_not_a_default(self, MockBridge, MockProcess, monkeypatch, tmp_path):
+        # Requirement: after a lobby game the memory records the enemy players named in the lobby briefing (e.g. "Normal AI"), and the next game's
+        # prompt shows that opponent rather than a fixed default.
+        from openra_env.bots.llm import agent as agent_mod
+
+        host = _attached_env()
+        host.reset()
+        responses = {
+            "get_planning_status": {"planning_active": False},
+            "start_planning_phase": {"planning_active": True, "max_turns": 1, "briefing": host._briefing()},
+            "end_planning_phase": {"planning_complete": True, "strategy": "Rush"},
+            "get_game_state": {"tick": 900, "done": True, "result": "win", "faction": "england"},
+        }
+        env = MagicMock()
+        env.reset = AsyncMock(return_value={})
+        env.list_tools = AsyncMock(return_value=[])
+        env.call_tool = AsyncMock(side_effect=lambda name, **kwargs: responses.get(name, {}))
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=env)
+        client.__aexit__ = AsyncMock(return_value=False)
+        replies = iter([
+            {"choices": [{"message": {"role": "assistant", "tool_calls": [{"id": "1", "function": {"name": "end_planning_phase", "arguments": '{"strategy": "Rush"}'}}]}}]},
+            {"choices": [{"message": {"role": "assistant", "content": "Waiting."}}]},
+            {"choices": [{"message": {"role": "assistant", "content": "Analysis: fine\nLesson1: build faster"}}]},
+        ])
+        monkeypatch.setattr(agent_mod, "OpenRAMCPClient", MagicMock(return_value=client))
+        monkeypatch.setattr(agent_mod, "chat_completion", AsyncMock(side_effect=lambda *args, **kwargs: next(replies)))
+        monkeypatch.setattr(agent_mod, "MEMORY_DIR", tmp_path)
+
+        await agent_mod.run_agent("http://127.0.0.1:1", LLMConfig(base_url="http://localhost:11434/v1/chat/completions", model="test-model"), [])
+
+        episode = json.loads((tmp_path / "memory.json").read_text(encoding="utf-8"))["episodes"][0]
+        assert episode["opponent"] == "Normal AI"
+        assert "england vs Normal AI" in GameMemory(tmp_path).get_context()
+
+    def test_every_enemy_player_is_named_and_allies_are_not(self):
+        # Requirement: with several lobby players, the opponent is every enemy player by name; allies and the bot itself are left out.
+        from openra_env.bots.llm.agent import briefing_opponents
+
+        briefing = "Players in this game:\n- LLM (qwen3) (you): team 1, faction england\n- Hard AI: enemy, team 2, faction russia, AI\n- Ally Player: ally, team 1, faction france, human\n- Normal AI: enemy, team 2, faction ukraine, AI"
+
+        assert briefing_opponents(briefing) == "Hard AI, Normal AI"

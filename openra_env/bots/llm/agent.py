@@ -43,7 +43,7 @@ MAX_CONSECUTIVE_ERRORS = 3
 CHECKPOINT_INTERVAL = 3000
 MEMORY_DIR = Path.home() / ".openra-rl" / "memory"
 MEMORY_MAX_ENTRIES = 5
-MEMORY_OPPONENT = "beginner"
+ENEMY_PLAYER = re.compile(r"^- (.+): enemy, team ", re.MULTILINE)
 
 
 class LLMConfig(BaseModel):
@@ -152,6 +152,10 @@ async def _preflight_tool_calling_support(llm_config: LLMConfig) -> tuple[bool, 
         if _looks_like_tool_capability_error(msg):
             return False, msg
         raise
+
+
+def briefing_opponents(briefing: str) -> str:
+    return ", ".join(ENEMY_PLAYER.findall(briefing)) or "unknown"
 
 
 def format_state_briefing(state: dict) -> str:
@@ -895,7 +899,7 @@ async def run_agent(server_url: str, llm_config: LLMConfig, trace: list):
                 "result": final.get("result", "ongoing"),
                 "ticks": final.get("tick", 0),
                 "faction": final.get("faction", "unknown"),
-                "opponent": MEMORY_OPPONENT,
+                "opponent": briefing_opponents(planning_briefing),
                 "stats": {
                     "units_killed": military.get("units_killed", 0),
                     "units_lost": military.get("units_lost", 0),
