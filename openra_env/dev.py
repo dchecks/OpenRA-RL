@@ -12,7 +12,7 @@ DOTNET = Path.home() / ".dotnet" / "dotnet"
 MAP = "mass-confliction.oramap"
 DEV_SLOT = "Multi0"
 OPPONENT = "Multi1:normal"
-GAME_WATCHDOG = 'read line; kill -TERM "$0" 2>/dev/null; sleep 3; kill -KILL "$0" 2>/dev/null'
+GAME_WATCHDOG = 'trap "" INT TERM HUP; read line; kill -KILL "$0" 2>/dev/null'
 
 logger = logging.getLogger("dev")
 
