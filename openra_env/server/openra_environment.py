@@ -28,7 +28,9 @@ from openra_env.game_data import (
     get_faction_info,
     get_tech_tree,
     get_unit_stats,
+    WATER_BUILDINGS,
 )
+from openra_env.naming import describe
 from openra_env.opponent_intel import get_opponent_profile, get_opponent_summary
 from openra_env.models import (
     ActionType,
@@ -2258,6 +2260,9 @@ class OpenRAEnvironment(MCPEnvironment):
         if not stats:
             return {"reason": f"'{item_type}' is not a known unit or building type."}
 
+        if item_type in WATER_BUILDINGS and self._last_obs and not self._last_obs.get("map_info", {}).get("water_cells"):
+            return {"reason": f"{describe(item_type)} can only be placed on water, and this map has no water."}
+
         # Buildings require a Construction Yard to produce
         if get_building_stats(item_type) and self._last_obs:
             owned_types = {b["type"] for b in self._last_obs.get("buildings", [])}
@@ -2461,7 +2466,6 @@ class OpenRAEnvironment(MCPEnvironment):
         self._process_pending_placements()
 
     # Naval buildings that require water tiles
-    _WATER_BUILDINGS = {"spen", "syrd"}
 
     # Defense structures — placement biased toward enemy direction
     _DEFENSE_BUILDINGS = {"gun", "ftur", "tsla", "agun", "pbox", "hbox", "sam", "gap"}
@@ -2664,7 +2668,7 @@ class OpenRAEnvironment(MCPEnvironment):
                         attempted[btype] = attempt_idx + 1
                 else:
                     # Exhausted all candidates — report failure and cancel
-                    if btype in self._WATER_BUILDINGS:
+                    if btype in WATER_BUILDINGS:
                         reason = f"{btype} requires water tiles — must be placed on water, not land"
                     else:
                         reason = f"no valid position found (tried {attempt_idx} spots)"
@@ -2702,7 +2706,7 @@ class OpenRAEnvironment(MCPEnvironment):
                 continue
 
             # Water buildings can't auto-place on land — warn and skip
-            if btype in self._WATER_BUILDINGS:
+            if btype in WATER_BUILDINGS:
                 self._placement_results.append(
                     self._app_config.prompts.placement_water.format(building=btype)
                 )

@@ -2,6 +2,7 @@ import logging
 
 from openra_env.game_data import get_faction_info
 from openra_env.models import ActionType, CommandModel
+from openra_env.naming import describe
 from openra_env.server.bridge_client import observation_to_dict
 from openra_env.server.openra_environment import OpenRAEnvironment
 
@@ -48,7 +49,7 @@ class AttachedOpenRAEnvironment(OpenRAEnvironment):
         lines = [f"You are playing as {self._player_faction} ({faction_info.get('side', 'unknown')}). {faction_info.get('description', '')}".strip()]
         lines.append(f"Map: {analysis.get('map_name')}, {analysis.get('width')}x{analysis.get('height')} cells, {analysis.get('map_type', 'unknown terrain')}, {'has water' if analysis.get('has_water') else 'no water'}.")
         base = analysis.get("base_position", {})
-        starting = ", ".join(f"{item['type']} at ({item['cell_x']},{item['cell_y']})" for item in obs.get("units", []) + obs.get("buildings", []))
+        starting = ", ".join(f"{describe(item['type'])} at ({item['cell_x']},{item['cell_y']})" for item in obs.get("units", []) + obs.get("buildings", []))
         lines.append(f"Your start: base around cell ({base.get('x')},{base.get('y')}); you have {starting or 'nothing'}.")
 
         lines.append("Players in this game:")
@@ -67,9 +68,9 @@ class AttachedOpenRAEnvironment(OpenRAEnvironment):
 
         seen: dict[str, list[str]] = {}
         for building in obs.get("visible_enemy_buildings", []):
-            seen.setdefault(names.get(building["owner"], building["owner"]), []).append(f"{building['type']} at ({building['cell_x']},{building['cell_y']})")
+            seen.setdefault(names.get(building["owner"], building["owner"]), []).append(f"{describe(building['type'])} at ({building['cell_x']},{building['cell_y']})")
         for unit in obs.get("visible_enemies", []):
-            seen.setdefault(names.get(unit["owner"], unit["owner"]), []).append(f"{unit['type']} at ({unit['cell_x']},{unit['cell_y']})")
+            seen.setdefault(names.get(unit["owner"], unit["owner"]), []).append(f"{describe(unit['type'])} at ({unit['cell_x']},{unit['cell_y']})")
         if seen:
             lines.append("What you can see of other players right now:")
             lines.extend(f"- {name}: {', '.join(items)}" for name, items in seen.items())

@@ -18,6 +18,7 @@ from openra_env.arena_data import new_run_id, sanitize_config_snapshot, save_run
 from openra_env.config import LLMConfig
 from openra_env.game_data import get_building_stats, get_faction_info, get_tech_tree, get_unit_stats
 from openra_env.mcp_ws_client import OpenRAMCPClient
+from openra_env.naming import args_from_llm, describe, for_llm
 
 logger = logging.getLogger("llm_agent")
 
@@ -234,7 +235,7 @@ def compose_pregame_briefing(state: dict) -> str:
     for utype in avail_units[:12]:  # Cap at 12 to keep concise
         stats = get_unit_stats(utype)
         if stats:
-            unit_lines.append(f"  {utype}: {stats['name']} — ${stats['cost']}, {stats.get('category', '?')}")
+            unit_lines.append(f"  {describe(utype)} — ${stats['cost']}, {stats.get('category', '?')}")
 
     # Format key buildings with costs and power
     bldg_lines = []
@@ -243,7 +244,7 @@ def compose_pregame_briefing(state: dict) -> str:
         if stats:
             power = stats.get("power", 0)
             power_str = f", {power:+d} power" if power else ""
-            bldg_lines.append(f"  {btype}: {stats['name']} — ${stats['cost']}{power_str}")
+            bldg_lines.append(f"  {describe(btype)} — ${stats['cost']}{power_str}")
 
     # Calculate defense direction
     dx = enemy_x - base_x
@@ -267,8 +268,8 @@ def compose_pregame_briefing(state: dict) -> str:
         f"Enemy likely near: ({enemy_x}, {enemy_y})",
         f"Enemy approach direction: {defense_direction}",
         "",
-        f"Tech tree: {' → '.join(tech_order[:8])}{'...' if len(tech_order) > 8 else ''}",
-        f"Barracks type: {barracks}",
+        f"Tech tree: {' → '.join(describe(item) for item in tech_order[:8])}{'...' if len(tech_order) > 8 else ''}",
+        f"Barracks type: {describe(barracks)}",
         "",
         "Available units:",
         *unit_lines,
@@ -330,7 +331,7 @@ def format_state_briefing(state: dict) -> str:
                         tag = act[:3].lower()
                         pos += f"→{tag}"
                 entries.append(pos)
-            unit_parts.append(f"{len(us)}x{utype}[{','.join(entries)}]")
+            unit_parts.append(f"{len(us)}x{describe(utype)}[{','.join(entries)}]")
         line = f"Units: {' '.join(unit_parts)}"
         if idle_ids:
             line += f" | Idle: [{','.join(str(i) for i in idle_ids)}]"
@@ -348,10 +349,10 @@ def format_state_briefing(state: dict) -> str:
         for b in buildings:
             cat = _BLDG_CATEGORY.get(b["type"], "")
             cat_str = f"[{cat}]" if cat else ""
-            bldg_parts.append(f"{b['type']}({b['id']})@({b['cell_x']},{b['cell_y']}){cat_str}")
+            bldg_parts.append(f"{describe(b['type'])} #{b['id']} @({b['cell_x']},{b['cell_y']}){cat_str}")
         parts.append(f"Buildings: {' '.join(bldg_parts)}")
     else:
-        parts.append(f"Buildings: {state.get('own_buildings', '?')} ({', '.join(state.get('building_types', []))})")
+        parts.append(f"Buildings: {state.get('own_buildings', '?')} ({', '.join(describe(item) for item in state.get('building_types', []))})")
 
     # Enemy summary with IDs and positions (units + buildings)
     enemies = state.get("enemy_summary", [])
@@ -364,14 +365,14 @@ def format_state_briefing(state: dict) -> str:
                 eby_type[e["type"]].append(e)
             for etype, es in eby_type.items():
                 entries = ",".join(f"{e['id']}@({e['cell_x']},{e['cell_y']})" for e in es)
-                enemy_parts.append(f"{len(es)}x{etype}[{entries}]")
+                enemy_parts.append(f"{len(es)}x{describe(etype)}[{entries}]")
         if enemy_bldgs:
             ebby_type = defaultdict(list)
             for b in enemy_bldgs:
                 ebby_type[b["type"]].append(b)
             for btype, bs in ebby_type.items():
                 entries = ",".join(f"{b['id']}@({b['cell_x']},{b['cell_y']})" for b in bs)
-                enemy_parts.append(f"{len(bs)}x{btype}[{entries}]")
+                enemy_parts.append(f"{len(bs)}x{describe(btype)}[{entries}]")
         # Average position of all visible enemies
         all_enemy_pos = (
             [(e["cell_x"], e["cell_y"]) for e in enemies]
@@ -390,16 +391,16 @@ def format_state_briefing(state: dict) -> str:
         ready = [p.split("@")[0] for p in prod if "@100%" in p]
         parts_prod = []
         if active:
-            parts_prod.append(", ".join(active))
+            parts_prod.append(", ".join(for_llm(item) for item in active))
         if ready:
-            parts_prod.append(f"READY TO PLACE: {', '.join(ready)}")
+            parts_prod.append(f"READY TO PLACE: {', '.join(describe(item) for item in ready)}")
         parts.append(f"Production: {' | '.join(parts_prod)}")
     else:
         parts.append("Production: IDLE")
 
     available = state.get("available_production", [])
     if available:
-        parts.append(f"Can build: {', '.join(available)}")
+        parts.append(f"Can build: {', '.join(describe(item) for item in available)}")
 
     alerts = state.get("alerts", [])
     if alerts:
@@ -873,7 +874,7 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
                             print(f"  [Planning Tool] {fn_name}({args_str})")
 
                         try:
-                            result = await env.call_tool(fn_name, **fn_args)
+                            result = await env.call_tool(fn_name, **args_from_llm(fn_args))
                         except Exception as e:
                             result = {"error": str(e)}
 
@@ -885,7 +886,7 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
                             message={
                                 "role": "tool",
                                 "tool_call_id": tc["id"],
-                                "content": json.dumps(result) if not isinstance(result, str) else result,
+                                "content": json.dumps(for_llm(result)) if not isinstance(result, str) else result,
                             },
                         )
 
@@ -1167,7 +1168,7 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
                     print(f"  [Tool] {fn_name}({args_str})")
 
                 try:
-                    result = await env.call_tool(fn_name, **fn_args)
+                    result = await env.call_tool(fn_name, **args_from_llm(fn_args))
                     consecutive_errors = 0
                     # Track tool results for cross-episode reflection
                     if event_tracker and isinstance(result, dict):
@@ -1197,7 +1198,7 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
                         game_done = True
 
                 # Format result for message
-                result_str = json.dumps(result) if not isinstance(result, str) else result
+                result_str = json.dumps(for_llm(result)) if not isinstance(result, str) else result
 
                 _append_traced_message(
                     messages,

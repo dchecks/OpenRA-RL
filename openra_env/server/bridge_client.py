@@ -17,6 +17,7 @@ from typing import Optional
 
 import grpc
 
+from openra_env.game_data import WATER_BUILDINGS
 from openra_env.generated import rl_bridge_pb2, rl_bridge_pb2_grpc
 
 logger = logging.getLogger(__name__)
@@ -328,7 +329,7 @@ def observation_to_dict(obs: rl_bridge_pb2.GameObservation) -> dict:
             "map_name": obs.map_info.map_name,
             "water_cells": obs.map_info.water_cells,
         },
-        "available_production": list(obs.available_production),
+        "available_production": [item for item in obs.available_production if obs.map_info.water_cells or item not in WATER_BUILDINGS],
         "done": obs.done,
         "reward": obs.reward,
         "result": obs.result,

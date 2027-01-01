@@ -122,7 +122,7 @@ def test_briefing_under_fog_gives_the_player_list_but_no_enemy_positions(MockBri
     briefing = env._briefing()
 
     assert "Map: Test Map, 64x64 cells" in briefing
-    assert "mcv at (10,12)" in briefing
+    assert "MCV (mcv) at (10,12)" in briefing
     assert "- LLM (test-model) (you): team none, faction england" in briefing
     assert "- Normal AI: enemy, team none, faction Random, AI" in briefing
     assert "You cannot see any other player's units or buildings yet." in briefing
@@ -138,7 +138,7 @@ def test_briefing_lists_what_it_can_see_of_each_player(MockBridge, MockProcess):
 
     briefing = env._briefing()
 
-    assert "- Normal AI: fact at (50,52)" in briefing
+    assert "- Normal AI: Construction Yard (fact) at (50,52)" in briefing
 
 
 def _spatial(width, height, impassable_cells):

@@ -4184,8 +4184,8 @@ class TestBriefingMinimap:
             "minimap": "",
         }
         text = format_state_briefing(state)
-        assert "1xe1" in text
-        assert "1xpowr" in text
+        assert "1xRifle Infantry (e1)" in text
+        assert "1xPower Plant (powr)" in text
 
 
 # ─── Actor Existence & Production Queue Validation Tests ─────────────────────

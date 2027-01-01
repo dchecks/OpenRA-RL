@@ -813,6 +813,8 @@ RA_BUILDINGS: dict[str, dict] = {
 
 # ─── Tech Tree ────────────────────────────────────────────────────────────────
 
+WATER_BUILDINGS = {"syrd", "spen", "syrf", "spef"}
+
 RA_TECH_TREE: dict[str, list[str]] = {
     "soviet": [
         "powr",     # Power Plant (base)
