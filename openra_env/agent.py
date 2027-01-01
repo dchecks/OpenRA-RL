@@ -135,6 +135,7 @@ def _load_default_prompt() -> str:
 
 # Public constant for backward compatibility (lazy-loaded on first access)
 SYSTEM_PROMPT = _load_default_prompt()
+PLANNING_PHASE_TOOLS = {"start_planning_phase", "end_planning_phase", "get_planning_status"}
 
 
 def load_system_prompt(config) -> str:
@@ -960,6 +961,9 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
 
         mcv_note = f" Your MCV is unit {mcv_id}." if mcv_id else ""
 
+        gameplay_tools = [tool for tool in openai_tools if tool["function"]["name"] not in PLANNING_PHASE_TOOLS]
+        print(f"Gameplay offers {len(gameplay_tools)} of {len(openai_tools)} tools; planning-phase tools removed")
+
         game_start_prompts = config.prompts
         _append_traced_message(
             messages,
@@ -1084,7 +1088,7 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
             is_local = any(h in llm_config.base_url for h in ("localhost", "127.0.0.1"))
             for attempt in range(max_retries):
                 try:
-                    response = await chat_completion(messages, openai_tools, llm_config, verbose, prompts=config.prompts)
+                    response = await chat_completion(messages, gameplay_tools, llm_config, verbose, prompts=config.prompts)
                     break
                 except (httpx.ReadTimeout, httpx.ConnectTimeout):
                     timeout_s = int(llm_config.request_timeout_s)
