@@ -1,6 +1,7 @@
 """Tests for lobby bots: non-LLM bots decide one action per observation until the game is over."""
 
 import ast
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -11,7 +12,10 @@ from openra_env.bots.base import LobbyBot, ObservationBot
 from openra_env.bots.infantry_push.infantry_push import ScriptedBot
 from openra_env.bots.llm.llm import LLMBot
 from openra_env.bots.mcp_bot.mcp_bot import MCPBot
+from openra_env.generated import rl_bridge_pb2
 from openra_env.models import OpenRAAction
+from openra_env.server.attached_environment import AttachedOpenRAEnvironment
+from tests.conftest import get_tool_fn, get_tool_names
 
 
 class CountingBot(ObservationBot):
@@ -112,6 +116,84 @@ async def test_mcp_bot_plays_through_the_attach_servers_tools_until_the_game_is_
     assert called.count("advance") == 0
     assert env.call_tool.await_args_list[4].kwargs["strategy"].startswith("Defensive opening")
     assert called[-2:] == ["get_game_state", "get_replay_path"]
+
+
+GAME_OVER_TICK = 400
+
+
+def _lobby_observation(tick: int) -> rl_bridge_pb2.GameObservation:
+    obs = rl_bridge_pb2.GameObservation(tick=tick, done=tick >= GAME_OVER_TICK, result="win" if tick >= GAME_OVER_TICK else "")
+    obs.map_info.width = 64
+    obs.map_info.height = 64
+    obs.map_info.map_name = "Test Map"
+    obs.economy.cash = 5000
+    obs.economy.power_provided = 100
+    obs.economy.power_drained = 50
+    obs.players.add(name="MCP Tool Bot", internal_name="Multi1", faction="russia", relationship="self", is_bot=True)
+    obs.players.add(name="Normal AI", internal_name="Multi0", faction="england", relationship="enemy", is_bot=True)
+    if tick < 3:
+        obs.units.add(actor_id=120, type="mcv", cell_x=10, cell_y=12, is_idle=True, owner="Multi1")
+        return obs
+    obs.buildings.add(actor_id=200, type="fact", cell_x=10, cell_y=12, hp_percent=1.0, owner="Multi1")
+    obs.buildings.add(actor_id=201, type="powr", cell_x=13, cell_y=12, hp_percent=0.1, owner="Multi1")
+    obs.buildings.add(actor_id=202, type="barr", cell_x=7, cell_y=12, hp_percent=1.0, owner="Multi1")
+    obs.buildings.add(actor_id=203, type="proc", cell_x=10, cell_y=15, hp_percent=1.0, owner="Multi1")
+    obs.buildings.add(actor_id=204, type="weap", cell_x=10, cell_y=9, hp_percent=1.0, owner="Multi1")
+    obs.available_production.extend(["powr", "barr", "proc", "weap", "e1", "apc", "1tnk"])
+    for index in range(8):
+        obs.units.add(actor_id=300 + index, type="e1", cell_x=12, cell_y=14, is_idle=True, can_attack=True, owner="Multi1")
+    obs.visible_enemy_buildings.add(actor_id=900, type="fact", cell_x=50, cell_y=52, owner="Multi0")
+    return obs
+
+
+class LobbyToolClient:
+
+    def __init__(self, env: AttachedOpenRAEnvironment):
+        self.env = env
+        self.called: list[str] = []
+
+    async def __aenter__(self) -> "LobbyToolClient":
+        return self
+
+    async def __aexit__(self, *args: object):
+        return False
+
+    async def reset(self) -> dict:
+        return self.env.reset().model_dump()
+
+    async def list_tools(self) -> list[str]:
+        return sorted(get_tool_names(self.env.mcp_server))
+
+    async def call_tool(self, name: str, **kwargs: object) -> object:
+        self.called.append(name)
+        tool = get_tool_fn(self.env.mcp_server, name)
+        if tool is None:
+            raise RuntimeError(f"Tool '{name}' failed: Unknown tool: {name}")
+        return await asyncio.to_thread(tool, **kwargs)
+
+
+@pytest.mark.asyncio
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+async def test_mcp_bot_plays_a_lobby_game_with_only_the_lobby_servers_tools(MockBridge, MockProcess, tmp_path):
+    # Requirement: in a lobby game the attach server leaves out the redundant read tools (get_units, get_buildings, get_production, get_economy,
+    # get_enemies); the MCP tool bot reads what it needs from get_game_state and plays its build, train, attack and sustain phases to the end.
+    env = AttachedOpenRAEnvironment("test-session")
+    ticks = iter(range(10_000))
+    env._bridge = MagicMock()
+    env._bridge.wait_for_ready = MagicMock(return_value=True)
+    env._bridge.get_state = MagicMock(return_value=MagicMock(tick=0, player_faction="russia", enemy_faction="england"))
+    env._bridge.observe = MagicMock(side_effect=lambda: _lobby_observation(0))
+    env._bridge.fast_advance_unary = MagicMock(side_effect=lambda *args, **kwargs: _lobby_observation(next(ticks)))
+    env._get_replay_dir = lambda: tmp_path
+    client = LobbyToolClient(env)
+
+    with patch("openra_env.bots.mcp_bot.mcp_bot.OpenRAMCPClient", return_value=client):
+        await MCPBot().play("http://127.0.0.1:1", "test-session")
+
+    assert {"get_units", "get_buildings", "get_production", "get_economy", "get_enemies"}.isdisjoint(get_tool_names(env.mcp_server))
+    assert {"build_structure", "build_unit", "set_stance", "guard_target", "attack_move", "repair_building", "sell_building", "move_units"} <= set(client.called)
+    assert client.called[-2:] == ["get_game_state", "get_replay_path"]
 
 
 def test_llm_warm_up_loads_the_saved_ollama_model_and_keeps_it_loaded():
