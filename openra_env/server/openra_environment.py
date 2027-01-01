@@ -164,7 +164,7 @@ def _render_minimap(obs: dict, max_cols: int = 28) -> str:
 
     lines = ["".join(row) for row in grid]
     header = f"Map ({grid_w}x{grid_h}, 1cell={scale}x{scale}):"
-    impassable = "~=impassable (cliffs, rock or water)" if map_info.get("water_cells") else "~=impassable (cliffs, rock; this map has no water)"
+    impassable = "~=impassable (cliffs, rock or water)" if map_info.get("water_cells") else "~=impassable (cliffs, rock)"
     legend = (
         "YOUR: B=building @=unit | ENEMY: X=building !=unit | "
         f"terrain: .=land {impassable} $=ore #=unexplored"
