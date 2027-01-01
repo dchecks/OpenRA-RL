@@ -64,12 +64,6 @@ def pull_image(version: Optional[str] = None, quiet: bool = False) -> bool:
     )
     if result.returncode != 0:
         error(f"Failed to pull {image}")
-        if version is None:
-            local = [v for v in list_local_versions() if v != "latest"]
-            if local:
-                info(f"Hint: try a pinned version, e.g. 'openra-rl play --version {local[0]}'")
-            else:
-                info("Hint: try pinning a specific version, e.g. 'openra-rl play --version <version>'")
         return False
     if not quiet:
         success("Image pulled successfully.")
@@ -81,22 +75,6 @@ def image_exists(version: Optional[str] = None) -> bool:
     image = _image_tag(version)
     result = _run(["docker", "images", "-q", image])
     return bool(result.stdout.strip())
-
-
-def list_local_versions() -> list[str]:
-    """List all locally available openra-rl image versions (tags), newest first."""
-    result = _run([
-        "docker", "images", IMAGE_REPO,
-        "--format", "{{.Tag}}",
-    ])
-    if result.returncode != 0:
-        return []
-    tags = [t.strip() for t in result.stdout.splitlines() if t.strip()]
-    # Put "latest" first, then sort the rest in reverse
-    versions = sorted([t for t in tags if t != "latest"], reverse=True)
-    if "latest" in tags:
-        versions.insert(0, "latest")
-    return versions
 
 
 def get_running_image_tag() -> Optional[str]:

@@ -346,33 +346,6 @@ class TestWizard:
             loaded = wizard.load_saved_config()
             assert loaded["llm"]["model"] == "test-model"
 
-    def test_merge_cli_into_config_provider(self):
-        from openra_env.cli.wizard import merge_cli_into_config
-        config = {"llm": {"model": "old"}}
-        result = merge_cli_into_config(config, provider="ollama")
-        assert "localhost:11434" in result["llm"]["base_url"]
-        assert result["provider"] == "ollama"
-
-    def test_merge_cli_into_config_model(self):
-        from openra_env.cli.wizard import merge_cli_into_config
-        config = {}
-        result = merge_cli_into_config(config, model="new-model")
-        assert result["llm"]["model"] == "new-model"
-
-    def test_merge_cli_into_config_api_key(self):
-        from openra_env.cli.wizard import merge_cli_into_config
-        config = {}
-        result = merge_cli_into_config(config, api_key="sk-test")
-        assert result["llm"]["api_key"] == "sk-test"
-
-    def test_merge_cli_preserves_existing(self):
-        from openra_env.cli.wizard import merge_cli_into_config
-        config = {"llm": {"model": "existing", "base_url": "http://test"}}
-        result = merge_cli_into_config(config, api_key="sk-new")
-        assert result["llm"]["model"] == "existing"
-        assert result["llm"]["base_url"] == "http://test"
-        assert result["llm"]["api_key"] == "sk-new"
-
 
 # ── Commands ────────────────────────────────────────────────────────
 
@@ -411,12 +384,6 @@ class TestCommands:
         from openra_env.cli.commands import cmd_server_logs
         cmd_server_logs(follow=True)
         mock_docker.get_logs.assert_called_once_with(follow=True)
-
-    @patch("openra_env.cli.commands.docker.check_docker", return_value=False)
-    def test_cmd_play_no_docker(self, mock_check):
-        from openra_env.cli.commands import cmd_play
-        with pytest.raises(SystemExit):
-            cmd_play()
 
 
 # ── Main Entry Point ───────────────────────────────────────────────
@@ -475,29 +442,6 @@ class TestMain:
         with patch("sys.argv", ["openra-rl", "server", "logs", "--follow"]):
             main()
         mock_logs.assert_called_once_with(follow=True)
-
-    @patch("openra_env.cli.commands.cmd_play")
-    def test_main_play_with_flags(self, mock_play):
-        from openra_env.cli.main import main
-        with patch("sys.argv", [
-            "openra-rl", "play",
-            "--provider", "ollama",
-            "--model", "qwen3:32b",
-            "--verbose",
-            "--port", "9000",
-        ]):
-            main()
-        mock_play.assert_called_once_with(
-            provider="ollama",
-            model="qwen3:32b",
-            api_key=None,
-            difficulty="normal",
-            verbose=True,
-            port=9000,
-            server_url=None,
-            local=False,
-            image_version=None,
-        )
 
     @patch("openra_env.cli.commands.cmd_mcp_server")
     def test_main_mcp_server(self, mock_mcp):

@@ -2,8 +2,7 @@
 
 import pytest
 
-from openra_env.bots.llm.agent import _bench_export_policy, _format_llm_api_error, _sanitize_messages
-from openra_env.config import LLMConfig
+from openra_env.bots.llm.agent import LLMConfig, _format_llm_api_error, _sanitize_messages
 
 
 class TestSanitizeMessages:
@@ -192,37 +191,17 @@ class TestToolCallingPreflight:
         assert called is False
 
 
-class TestBenchExportPolicy:
-    """Tests for when bench export/upload is allowed."""
-
-    def test_always_exports_locally_even_on_error(self):
-        should_export, should_upload, reason = _bench_export_policy(encountered_agent_error=True)
-        assert should_export is True
-        assert should_upload is False
-        assert "runtime [error]" in reason.lower()
-
-    def test_allow_export_and_upload_when_no_runtime_error(self):
-        should_export, should_upload, reason = _bench_export_policy(encountered_agent_error=False)
-        assert should_export is True
-        assert should_upload is True
-        assert reason == ""
-
-
 class TestRunAgentPreflightAbort:
     """Regression tests for tool-capability preflight abort path."""
 
     @pytest.mark.asyncio
     async def test_openrouter_tool_capability_failure_aborts_before_reset(self, monkeypatch, capsys):
-        from types import SimpleNamespace
         from openra_env.bots.llm import agent as agent_mod
 
-        cfg = SimpleNamespace(
-            agent=SimpleNamespace(server_url="http://localhost:8000", max_turns=0, max_time_s=1800),
-            llm=LLMConfig(
-                base_url="https://openrouter.ai/api/v1/chat/completions",
-                model="liquid/lfm-2.5-1.2b-thinking:free",
-                request_timeout_s=120.0,
-            ),
+        cfg = LLMConfig(
+            base_url="https://openrouter.ai/api/v1/chat/completions",
+            model="liquid/lfm-2.5-1.2b-thinking:free",
+            request_timeout_s=120.0,
         )
 
         client_constructed = False
@@ -239,7 +218,7 @@ class TestRunAgentPreflightAbort:
         monkeypatch.setattr(agent_mod, "_preflight_tool_calling_support", _fake_preflight)
         monkeypatch.setattr(agent_mod, "OpenRAMCPClient", _FailIfConstructedClient)
 
-        await agent_mod.run_agent(cfg, verbose=False)
+        await agent_mod.run_agent("http://localhost:8000", cfg, [])
 
         out = capsys.readouterr().out
         assert "Checking model route for tool-calling support..." in out

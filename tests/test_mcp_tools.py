@@ -545,7 +545,7 @@ class TestMCPBotPatterns:
 
     def test_tool_schema_to_openai_conversion(self):
         """MCP tool schemas convert to valid OpenAI function calling format."""
-        from examples.llm_agent import mcp_tools_to_openai
+        from openra_env.bots.llm.agent import mcp_tools_to_openai
 
         # Simulate MCP Tool objects
         class FakeTool:
@@ -581,7 +581,7 @@ class TestMCPBotPatterns:
 
     def test_openai_schema_has_required_fields(self):
         """Each converted tool has type, function.name, function.description, function.parameters."""
-        from examples.llm_agent import mcp_tools_to_openai
+        from openra_env.bots.llm.agent import mcp_tools_to_openai
 
         class FakeTool:
             def __init__(self):
@@ -598,7 +598,7 @@ class TestMCPBotPatterns:
 
     def test_compress_history_keeps_system_prompt(self):
         """History compression preserves the system prompt."""
-        from examples.llm_agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
 
         messages = [
             {"role": "system", "content": "You are a bot"},
@@ -612,7 +612,7 @@ class TestMCPBotPatterns:
 
     def test_compress_history_noop_when_short(self):
         """History compression is a no-op when messages are short."""
-        from examples.llm_agent import compress_history
+        from openra_env.bots.llm.agent import compress_history
 
         messages = [
             {"role": "system", "content": "You are a bot"},
@@ -3570,20 +3570,6 @@ class TestEnhancedCompression:
         summary = result[1]["content"]
         assert "Strategy: Rush with tanks" in summary
 
-    def test_strategy_disabled(self):
-        """Compression skips strategy when include_strategy=False."""
-        from openra_env.bots.llm.agent import compress_history
-        from openra_env.config import CompressionConfig
-        messages = [
-            {"role": "system", "content": "sys"},
-            {"role": "user", "content": "Strategy: Rush with tanks"},
-            *[{"role": "user", "content": f"m{i}"} for i in range(60)],
-        ]
-        comp = CompressionConfig(include_strategy=False)
-        result = compress_history(messages, keep_last=10, trigger=20, compression=comp)
-        summary = result[1]["content"]
-        assert "Strategy:" not in summary
-
     def test_military_stats_extraction(self):
         """Compression summary includes military stats from state snapshots."""
         import json
@@ -3603,26 +3589,6 @@ class TestEnhancedCompression:
         assert "3 kills" in summary
         assert "1 loss" in summary
 
-    def test_military_disabled(self):
-        """Military stats skipped when include_military=False."""
-        import json
-        from openra_env.bots.llm.agent import compress_history
-        from openra_env.config import CompressionConfig
-        state = {
-            "tick": 5000, "economy": {"cash": 1200},
-            "own_units": 8, "own_buildings": 6,
-            "military": {"units_killed": 3, "units_lost": 1}
-        }
-        messages = [
-            {"role": "system", "content": "sys"},
-            {"role": "tool", "content": json.dumps(state)},
-            *[{"role": "user", "content": f"m{i}"} for i in range(60)],
-        ]
-        comp = CompressionConfig(include_military=False)
-        result = compress_history(messages, keep_last=10, trigger=20, compression=comp)
-        summary = result[1]["content"]
-        assert "kills" not in summary
-
     def test_production_tracking(self):
         """Compression summary tracks produced unit types."""
         import json
@@ -3638,21 +3604,6 @@ class TestEnhancedCompression:
         assert "Units produced:" in summary
         assert "e1" in summary
         assert "1tnk" in summary
-
-    def test_production_disabled(self):
-        """Production tracking skipped when include_production=False."""
-        import json
-        from openra_env.bots.llm.agent import compress_history
-        from openra_env.config import CompressionConfig
-        messages = [
-            {"role": "system", "content": "sys"},
-            {"role": "tool", "content": json.dumps({"note": "'e1' ($100 each) queued. ~60 ticks per unit"})},
-            *[{"role": "user", "content": f"m{i}"} for i in range(60)],
-        ]
-        comp = CompressionConfig(include_production=False)
-        result = compress_history(messages, keep_last=10, trigger=20, compression=comp)
-        summary = result[1]["content"]
-        assert "Units produced:" not in summary
 
     def test_error_tracking(self):
         """Compression summary includes recent errors."""

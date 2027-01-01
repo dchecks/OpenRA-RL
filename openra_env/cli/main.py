@@ -15,26 +15,6 @@ def main() -> None:
     )
     subparsers = parser.add_subparsers(dest="command")
 
-    # ── play ────────────────────────────────────────────────────────
-    play_parser = subparsers.add_parser(
-        "play", help="Run the LLM agent against the game",
-    )
-    play_parser.add_argument(
-        "--provider", choices=["openrouter", "ollama", "lmstudio"],
-        help="LLM provider (overrides saved config)",
-    )
-    play_parser.add_argument("--model", help="Model ID")
-    play_parser.add_argument("--api-key", help="API key for LLM endpoint")
-    play_parser.add_argument(
-        "--difficulty", choices=["easy", "normal", "hard"], default="normal",
-        help="AI opponent difficulty (default: normal)",
-    )
-    play_parser.add_argument("--verbose", action="store_true", help="Verbose output")
-    play_parser.add_argument("--port", type=int, default=8000, help="Game server port (default: 8000)")
-    play_parser.add_argument("--server-url", help="Connect to existing server URL (skip Docker)")
-    play_parser.add_argument("--local", action="store_true", help="Run server locally instead of Docker (for developers)")
-    play_parser.add_argument("--version", dest="image_version", default=None, help="Docker image version to use (default: latest)")
-
     # ── config ──────────────────────────────────────────────────────
     subparsers.add_parser("config", help="Re-run the setup wizard")
 
@@ -64,10 +44,6 @@ def main() -> None:
     attach_parser = subparsers.add_parser("attach", help="Play a lobby bot in a game started from the OpenRA skirmish lobby")
     attach_parser.add_argument("bot_type", help="Bot type from the lobby (e.g. rl-agent, scripted-agent)")
     attach_parser.add_argument("--session", required=True, help="Bridge session id of the bot's player")
-
-    # ── debug-window ───────────────────────────────────────────────
-    debug_parser = subparsers.add_parser("debug-window", help="Native window showing live state and reasoning of the game's LLM bots")
-    debug_parser.add_argument("--game-pid", type=int, required=True, help="OpenRA process id; the window closes when it exits")
 
     # ── warm ───────────────────────────────────────────────────────
     warm_parser = subparsers.add_parser("warm", help="Warm up a lobby bot (e.g. load its model) when it is placed in a lobby slot")
@@ -179,19 +155,7 @@ def main() -> None:
     # Dispatch
     from openra_env.cli import commands
 
-    if args.command == "play":
-        commands.cmd_play(
-            provider=args.provider,
-            model=args.model,
-            api_key=args.api_key,
-            difficulty=args.difficulty,
-            verbose=args.verbose,
-            port=args.port,
-            server_url=args.server_url,
-            local=args.local,
-            image_version=args.image_version,
-        )
-    elif args.command == "config":
+    if args.command == "config":
         commands.cmd_config()
     elif args.command == "server":
         if args.server_command == "start":
@@ -232,8 +196,6 @@ def main() -> None:
             server_url=args.server_url,
             port=args.port,
         )
-    elif args.command == "debug-window":
-        commands.cmd_debug_window(game_pid=args.game_pid)
     elif args.command == "warm":
         commands.cmd_warm(bot_type=args.bot_type)
     elif args.command == "sync-bots":

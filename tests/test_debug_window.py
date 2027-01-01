@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 from unittest.mock import patch
 
 from openra_env.bots.llm.agent import _trace_message
@@ -67,3 +68,11 @@ def test_thinking_is_kept_in_the_trace_and_written_to_the_debug_log(tmp_path):
     logged = [json.loads(line) for line in telemetry.log_path.read_text().splitlines()]
     assert logged[0]["entry"]["reasoning"] == "Power first, then barracks."
     assert telemetry.log_path.name.endswith("-llm-test-model-abc123.jsonl")
+
+
+def test_the_llm_bot_launches_its_own_debug_window_process():
+    # Requirement: the LLM plugin starts the debug window from its own folder (python -m), not through an openra-rl CLI command, and follows the game's process.
+    with patch.object(DebugTelemetry, "hub_running", return_value=False), patch("openra_env.bots.llm.telemetry.subprocess.Popen") as popen:
+        DebugTelemetry.ensure_hub(4321)
+
+    assert popen.call_args.args[0] == [sys.executable, "-m", "openra_env.bots.llm.debug_window", "--game-pid", "4321"]

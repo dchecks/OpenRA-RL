@@ -144,23 +144,3 @@ def run_wizard() -> dict:
 
     return config
 
-
-def merge_cli_into_config(
-    config: dict,
-    provider: Optional[str] = None,
-    model: Optional[str] = None,
-    api_key: Optional[str] = None,
-) -> dict:
-    """Apply CLI flag overrides onto a config dict."""
-    if provider and provider in PROVIDERS:
-        p = PROVIDERS[provider]
-        config.setdefault("llm", {})["base_url"] = p["base_url"]
-        config["provider"] = provider
-
-    if model:
-        config.setdefault("llm", {})["model"] = model
-
-    if api_key:
-        config.setdefault("llm", {})["api_key"] = api_key
-
-    return config

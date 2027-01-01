@@ -2,25 +2,19 @@ import logging
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import httpx
+import yaml
 
-from openra_env.bots.llm.agent import run_agent
 from openra_env.bots.base import LobbyBot
+from openra_env.bots.llm.agent import LLMConfig, run_agent
 from openra_env.bots.llm.telemetry import DebugTelemetry, TelemetryTrace
-from openra_env.cli.wizard import load_saved_config
-from openra_env.config import load_config
 
 logger = logging.getLogger(__name__)
 
+SAVED_CONFIG_PATH = Path.home() / ".openra-rl" / "config.yaml"
 OLLAMA_KEEP_ALIVE = "1h"
-LOBBY_PLANNING_PROMPT = """The match has not started yet. Every player is waiting on the loading screen until you reply, so answer in one reply.
-
-{briefing}
-
-Decide your strategy for this match from who you are, the map and the players above. Reply with a single call to end_planning_phase(strategy=...) giving your build order, economy plan,
-army composition, and when and where you will attack. Do not call any other tool: the game starts as soon as you reply."""
-LOBBY_GAME_START = "Game started!{strategy_section}\n\n## Your briefing\n{planning_briefing}{mcv_note}"
 OLLAMA_START_WAIT_S = 30
 
 
@@ -29,8 +23,15 @@ class LLMBot(LobbyBot):
     lobby_category = "LLM"
 
     @classmethod
+    def saved_config(cls) -> dict:
+        if not SAVED_CONFIG_PATH.exists():
+            logger.debug(f"LLMBot: No saved config at {SAVED_CONFIG_PATH}")
+            return {}
+        return yaml.safe_load(SAVED_CONFIG_PATH.read_text(encoding="utf-8")) or {}
+
+    @classmethod
     def saved_llm(cls) -> dict:
-        return (load_saved_config() or {}).get("llm", {})
+        return cls.saved_config().get("llm", {})
 
     @classmethod
     def lobby_name(cls) -> str:
@@ -45,7 +46,7 @@ class LLMBot(LobbyBot):
 
     @classmethod
     def warm_up(cls):
-        config = load_saved_config() or {}
+        config = cls.saved_config()
         if config.get("provider") != "ollama":
             logger.info(f"LLMBot: Warm-up skipped reason=provider provider={config.get('provider')!r}")
             return
@@ -78,12 +79,6 @@ class LLMBot(LobbyBot):
         DebugTelemetry.ensure_hub(os.getppid())
         telemetry = DebugTelemetry(session_id, self.lobby_name())
         telemetry.status(f"Agent starting with model {llm.get('model')}; full log at {telemetry.log_path}")
-        config = load_config(cli_overrides={
-            "llm": llm,
-            "agent": {"server_url": server_url, "bench_upload": False},
-            "planning": {"max_turns": 1},
-            "prompts": {"planning_prompt": LOBBY_PLANNING_PROMPT, "game_start": LOBBY_GAME_START},
-        })
-        await run_agent(config, verbose=True, trace=TelemetryTrace(telemetry))
+        await run_agent(server_url, LLMConfig(**llm), TelemetryTrace(telemetry))
         telemetry.status("Agent finished")
         logger.info(f"{session_id}: LLMBot agent finished")

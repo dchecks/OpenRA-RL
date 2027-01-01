@@ -7,11 +7,6 @@ import yaml
 _PROMPTS_DIR = Path(__file__).parent
 
 
-def load_default_prompt() -> str:
-    """Load the default system prompt shipped with the package."""
-    return (_PROMPTS_DIR / "default.txt").read_text(encoding="utf-8").strip()
-
-
 def load_default_prompts_yaml() -> dict:
     """Load the default prompts YAML shipped with the package."""
     path = _PROMPTS_DIR / "default_prompts.yaml"

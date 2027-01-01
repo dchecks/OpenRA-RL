@@ -1,6 +1,6 @@
 """Tests for the LLM naming layer: the model reads English names with the ID in brackets and may answer with either."""
 
-from openra_env.naming import code_from_llm, describe, for_llm
+from openra_env.bots.llm.naming import code_from_llm, describe, for_llm
 from openra_env.server.bridge_client import observation_to_dict
 from openra_env.generated import rl_bridge_pb2
 

@@ -5,10 +5,9 @@ import os
 import threading
 import time
 
+import uvicorn
 from fastapi import Body, FastAPI
 from fastapi.responses import HTMLResponse, StreamingResponse
-
-from openra_env.local.background_app import start_background_app
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +16,7 @@ HUB_PORT = 8765
 HUB_URL = f"http://{HUB_HOST}:{HUB_PORT}"
 WINDOW_TITLE = "OpenRA-RL bot debug"
 GAME_WATCH_INTERVAL_S = 2
+HUB_STARTUP_TIMEOUT_S = 15
 
 
 class DebugHub:
@@ -86,6 +86,26 @@ class DebugHub:
         return app
 
 
+class HubServer:
+
+    def __init__(self, app: FastAPI):
+        self.server = uvicorn.Server(uvicorn.Config(app, host=HUB_HOST, port=HUB_PORT, log_level="warning"))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+        deadline = time.time() + HUB_STARTUP_TIMEOUT_S
+        while not self.server.started:
+            if time.time() > deadline or not self.thread.is_alive():
+                self.close()
+                raise OSError(f"Debug window server did not start on port {HUB_PORT}")
+            time.sleep(0.1)
+
+    def close(self):
+        self.server.should_exit = True
+        self.thread.join(timeout=10)
+
+
 def game_running(game_pid: int) -> bool:
     try:
         os.kill(game_pid, 0)
@@ -98,7 +118,8 @@ def run_debug_window(game_pid: int):
     from openra_env.bots.llm.native_debug_window import NativeDebugWindow
 
     hub = DebugHub(game_pid)
-    server = start_background_app(hub.create_app(), HUB_HOST, HUB_PORT, "/health")
+    server = HubServer(hub.create_app())
+    server.start()
     logger.info(f"Debug window server running at {HUB_URL} game_pid={game_pid}")
     window = NativeDebugWindow(WINDOW_TITLE, HUB_URL, game_pid)
     window.open()

@@ -2,7 +2,6 @@
 
 import logging
 import shutil
-import subprocess
 import sys
 import time
 import webbrowser
@@ -25,178 +24,9 @@ from openra_env.cli.wizard import (
     CONFIG_PATH,
     has_saved_config,
     load_saved_config,
-    merge_cli_into_config,
     run_wizard,
 )
 from openra_env.local.arena_app import start_background_arena_app
-
-
-def cmd_play(
-    provider: Optional[str] = None,
-    model: Optional[str] = None,
-    api_key: Optional[str] = None,
-    difficulty: str = "normal",
-    verbose: bool = False,
-    port: int = 8000,
-    server_url: Optional[str] = None,
-    local: bool = False,
-    image_version: Optional[str] = None,
-) -> None:
-    """Run the LLM agent against the game server."""
-    use_docker = server_url is None and not local
-
-    # 1. Check Docker (unless --local or --server-url)
-    if use_docker and not docker.check_docker():
-        sys.exit(1)
-
-    # 1b. Version selection — let user pick if multiple versions exist locally
-    if use_docker and image_version is None:
-        versions = docker.list_local_versions()
-        # Filter out "latest" for display — only show concrete version tags
-        concrete = [v for v in versions if v != "latest"]
-        if len(concrete) > 1:
-            info(f"Multiple engine versions available: {', '.join(concrete)}")
-            try:
-                choice = input(f"  Version to use [{concrete[0]}]: ").strip()
-            except (EOFError, KeyboardInterrupt):
-                choice = ""
-            if choice:
-                image_version = choice
-            else:
-                image_version = concrete[0]
-
-    # 2. Load or create config
-    has_cli_overrides = any([provider, model, api_key])
-
-    if has_cli_overrides:
-        config = load_saved_config() or {}
-        config = merge_cli_into_config(config, provider=provider, model=model, api_key=api_key)
-    elif has_saved_config():
-        config = load_saved_config() or {}
-    else:
-        config = run_wizard()
-
-    # Validate we have enough config to proceed
-    llm_cfg = config.get("llm", {})
-    base_url = llm_cfg.get("base_url", "")
-    is_local_llm = any(h in base_url for h in ("localhost", "127.0.0.1", "0.0.0.0"))
-    if not llm_cfg.get("api_key") and not is_local_llm:
-        error("No API key configured. Run `openra-rl config` or pass --api-key.")
-        sys.exit(1)
-    if not llm_cfg.get("model"):
-        error("No model configured. Run `openra-rl config` or pass --model.")
-        sys.exit(1)
-
-    # 3. Start/reuse server
-    actual_url = server_url or f"http://localhost:{port}"
-    we_started_server = False
-    local_server_proc = None
-
-    if local:
-        # Run the server locally (for developers with local OpenRA build)
-        header("Starting local server...")
-        local_server_proc = subprocess.Popen(
-            [sys.executable, "-m", "openra_env.server.app"],
-            stdout=sys.stdout,
-            stderr=sys.stderr,
-        )
-        we_started_server = True
-        # Wait for it to be ready
-        import time
-        import urllib.request
-        import urllib.error
-        step(f"Waiting for local server on port {port}...")
-        start = time.time()
-        while time.time() - start < 60:
-            try:
-                req = urllib.request.urlopen(f"{actual_url}/health", timeout=3)
-                if req.status == 200:
-                    success("Local server is ready!")
-                    break
-            except (urllib.error.URLError, OSError):
-                pass
-            time.sleep(2)
-        else:
-            error("Local server did not become ready within 60s.")
-            local_server_proc.terminate()
-            sys.exit(1)
-    elif use_docker:
-        if docker.is_running():
-            info(f"Server already running on port {port}.")
-        else:
-            if not docker.start_server(port=port, difficulty=difficulty, version=image_version):
-                sys.exit(1)
-            we_started_server = True
-            if not docker.wait_for_health(port=port):
-                sys.exit(1)
-
-    # 4. Run the LLM agent
-    header("Starting LLM agent...")
-    provider_name = config.get("provider", "custom")
-    info(f"Model: {llm_cfg.get('model', '?')} via {provider_name}")
-    print()
-
-    try:
-        _run_llm_agent(config, actual_url, verbose)
-    except KeyboardInterrupt:
-        print("\nInterrupted.")
-    except ConnectionRefusedError:
-        error(f"Could not connect to {actual_url}.")
-        info("Try: openra-rl server start")
-        info("Check: openra-rl doctor")
-    except Exception as e:
-        error(f"Agent error: {e}")
-        info("Run with --verbose for full details, or check: openra-rl doctor")
-
-    # 5. Auto-copy replays from Docker
-    if use_docker and docker.is_running():
-        new_replays = docker.copy_replays()
-        if new_replays:
-            print()
-            for f in new_replays:
-                success(f"Replay saved: {docker.LOCAL_REPLAY_DIR / f}")
-            info("Watch with: openra-rl replay watch")
-
-    # 6. Cleanup
-    if we_started_server:
-        print()
-        if local_server_proc:
-            try:
-                answer = input("  Stop local server? [Y/n] ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                answer = "y"
-            if answer in ("", "y", "yes"):
-                local_server_proc.terminate()
-                local_server_proc.wait(timeout=10)
-                success("Local server stopped.")
-        elif use_docker:
-            try:
-                answer = input("  Stop game server? [Y/n] ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                answer = "y"
-            if answer in ("", "y", "yes"):
-                docker.stop_server()
-
-
-def _run_llm_agent(config: dict, server_url: str, verbose: bool) -> None:
-    """Import and run the LLM agent with the given config."""
-    import asyncio
-
-    from openra_env.config import load_config
-
-    # Build overrides from saved config
-    cli_overrides: dict = {}
-    llm_cfg = config.get("llm", {})
-    if llm_cfg:
-        cli_overrides["llm"] = llm_cfg
-    cli_overrides.setdefault("agent", {})["server_url"] = server_url
-    if verbose:
-        cli_overrides.setdefault("agent", {})["verbose"] = True
-
-    app_config = load_config(cli_overrides=cli_overrides)
-
-    from openra_env.bots.llm.agent import run_agent
-    asyncio.run(run_agent(app_config, verbose))
 
 
 def cmd_config() -> None:
@@ -259,7 +89,7 @@ def cmd_doctor() -> None:
     if docker.image_exists():
         success(f"Game image: available ({docker.IMAGE})")
     else:
-        warn("Game image: not pulled yet (will be pulled on first `openra-rl play`)")
+        warn("Game image: not pulled yet (will be pulled on first `openra-rl server start`)")
 
     # Server
     if docker.is_running():
@@ -283,7 +113,7 @@ def cmd_doctor() -> None:
         success(f"Config: {CONFIG_PATH}")
         dim(f"  Provider: {provider}, Model: {model}")
     else:
-        dim("Config: not yet configured (run `openra-rl play` or `openra-rl config`)")
+        dim("Config: not yet configured (run `openra-rl config`)")
 
     print()
     if ok:
@@ -337,13 +167,6 @@ def configure_bot_logging():
     logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(levelname)-5s - %(name)-10.10s - %(message)s - (%(filename)s:%(lineno)s)")
     for name in TRACE_LOGGERS:
         logging.getLogger(name).addFilter(TraceLevelFilter())
-
-
-def cmd_debug_window(game_pid: int):
-    from openra_env.bots.llm.debug_hub import run_debug_window
-
-    configure_bot_logging()
-    run_debug_window(game_pid)
 
 
 def cmd_warm(bot_type: str):
@@ -454,7 +277,7 @@ def cmd_replay_watch(
             if replay_path:
                 info(f"Latest container replay: {Path(replay_path).name}")
         if replay_path is None:
-            error("No replays found. Play a game first with: openra-rl play")
+            error("No replays found. Play a game first.")
             sys.exit(1)
 
     header("Starting replay viewer...")

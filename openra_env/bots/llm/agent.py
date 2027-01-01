@@ -5,22 +5,62 @@ that implements the OpenAI Chat Completions API with tool calling.
 """
 
 import asyncio
+import difflib
 import json
-import logging
+import re
 import time
 
 from collections import defaultdict
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 import httpx
-from openra_env.arena_data import new_run_id, sanitize_config_snapshot, save_run_artifact
-from openra_env.config import LLMConfig
-from openra_env.game_data import get_building_stats, get_faction_info, get_tech_tree, get_unit_stats
-from openra_env.mcp_ws_client import OpenRAMCPClient
-from openra_env.naming import args_from_llm, describe, for_llm
+from pydantic import BaseModel, Field
 
-logger = logging.getLogger("llm_agent")
+from openra_env.bots.llm.mcp_ws_client import OpenRAMCPClient
+from openra_env.bots.llm.memory import EventTracker, GameMemory, build_reflection_prompt, parse_reflection_response
+from openra_env.bots.llm.naming import args_from_llm, describe, for_llm
+
+SYSTEM_PROMPT = (Path(__file__).parent / "system_prompt.txt").read_text(encoding="utf-8").strip()
+LOBBY_PLANNING_PROMPT = """The match has not started yet. Every player is waiting on the loading screen until you reply, so answer in one reply.
+
+{briefing}
+
+Decide your strategy for this match from who you are, the map and the players above. Reply with a single call to end_planning_phase(strategy=...) giving your build order, economy plan,
+army composition, and when and where you will attack. Do not call any other tool: the game starts as soon as you reply."""
+LOBBY_GAME_START = "Game started!{strategy_section}\n\n## Your briefing\n{planning_briefing}{mcv_note}"
+PLANNING_NUDGE = "Call end_planning_phase(strategy='...') when ready to start."
+NO_TOOL_NUDGE = "No tool was called. A tool call is required each turn."
+COMPRESSION_SUFFIX = "Game continues from current state."
+SANITIZE_BRIDGE = "Acknowledged. Continuing."
+REFLECTION_SYSTEM_PROMPT = "You are an RTS game analyst. Provide concise match analysis."
+PLANNING_PHASE_TOOLS = {"start_planning_phase", "end_planning_phase", "get_planning_status"}
+BUILD_KEYWORDS = {"build", "place", "train", "produce", "construct"}
+BUILD_TOOLS = ("build_unit", "build_structure", "build_and_place")
+MAX_TIME_S = 1800
+MAX_CONSECUTIVE_ERRORS = 3
+CHECKPOINT_INTERVAL = 3000
+MEMORY_DIR = Path.home() / ".openra-rl" / "memory"
+MEMORY_MAX_ENTRIES = 5
+MEMORY_OPPONENT = "beginner"
+
+
+class LLMConfig(BaseModel):
+    base_url: str = "https://openrouter.ai/api/v1/chat/completions"
+    api_key: str = ""
+    model: str = "qwen/qwen3-coder-next"
+    max_tokens: int = 1500
+    temperature: float | None = None
+    top_p: float | None = None
+    keep_last_messages: int = 40
+    compression_strategy: str = "sliding_window"
+    compression_trigger: int = 0
+    max_retries: int = 4
+    retry_backoff_s: int = 10
+    request_timeout_s: float = 120.0
+    reasoning_effort: str | None = None
+    extra_headers: dict[str, str] = Field(default_factory=lambda: {"HTTP-Referer": "https://github.com/openra-rl", "X-Title": "OpenRA-RL Agent"})
 
 
 def _looks_like_tool_capability_error(error_text: str) -> bool:
@@ -37,19 +77,6 @@ def _looks_like_tool_capability_error(error_text: str) -> bool:
         "tools are not supported",
     )
     return any(m in text for m in markers)
-
-
-def _bench_export_policy(encountered_agent_error: bool) -> tuple[bool, bool, str]:
-    """Decide whether bench export and upload should run for this match.
-
-    Returns:
-        (should_export, should_upload, reason)
-        Local export always happens (useful for debugging).
-        Upload is skipped when runtime errors occurred.
-    """
-    if encountered_agent_error:
-        return True, False, "runtime [ERROR] occurred during the match"
-    return True, True, ""
 
 
 def _format_llm_api_error(status_code: int, error_text: str, llm_config: LLMConfig) -> str:
@@ -118,167 +145,13 @@ async def _preflight_tool_calling_support(llm_config: LLMConfig) -> tuple[bool, 
         }
     ]
     try:
-        await chat_completion(preflight_messages, preflight_tools, preflight_cfg, verbose=False, prompts=None)
+        await chat_completion(preflight_messages, preflight_tools, preflight_cfg)
         return True, ""
     except RuntimeError as e:
         msg = str(e)
         if _looks_like_tool_capability_error(msg):
             return False, msg
         raise
-
-
-def _load_default_prompt() -> str:
-    """Load the default system prompt shipped with the package."""
-    from openra_env.prompts import load_default_prompt
-    return load_default_prompt()
-
-
-# Public constant for backward compatibility (lazy-loaded on first access)
-SYSTEM_PROMPT = _load_default_prompt()
-PLANNING_PHASE_TOOLS = {"start_planning_phase", "end_planning_phase", "get_planning_status"}
-
-
-def load_system_prompt(config) -> str:
-    """Resolve system prompt from config: inline > file > default.
-
-    Priority:
-      1. config.prompts.system_prompt (inline string)
-      2. config.prompts.system_prompt_file (path to .txt file)
-      3. config.agent.system_prompt (deprecated, backward compat)
-      4. config.agent.system_prompt_file (deprecated, backward compat)
-      5. Built-in default (openra_env/prompts/default.txt)
-    """
-    from pathlib import Path
-
-    # Check prompts.* first (canonical location)
-    prompts_cfg = getattr(config, "prompts", None)
-    if prompts_cfg:
-        if getattr(prompts_cfg, "system_prompt", ""):
-            return prompts_cfg.system_prompt
-        prompt_file = getattr(prompts_cfg, "system_prompt_file", "")
-        if prompt_file:
-            p = Path(prompt_file).expanduser()
-            if p.is_file():
-                return p.read_text(encoding="utf-8").strip()
-            raise FileNotFoundError(f"system_prompt_file not found: {p}")
-
-    # Backward compat: check agent.* (deprecated)
-    agent_cfg = config.agent if hasattr(config, "agent") else config
-    if getattr(agent_cfg, "system_prompt", ""):
-        return agent_cfg.system_prompt
-    prompt_file = getattr(agent_cfg, "system_prompt_file", "")
-    if prompt_file:
-        p = Path(prompt_file).expanduser()
-        if p.is_file():
-            return p.read_text(encoding="utf-8").strip()
-        raise FileNotFoundError(f"system_prompt_file not found: {p}")
-
-    # Default
-    return SYSTEM_PROMPT
-
-
-def compose_pregame_briefing(state: dict) -> str:
-    """Compose a strategic briefing from initial game state + static game data.
-
-    Sent once at game start so the LLM knows map, base position, faction, tech tree,
-    and available units/buildings without needing extra tool calls.
-    """
-    map_info = state.get("map", {})
-    map_w = map_info.get("width", 0)
-    map_h = map_info.get("height", 0)
-    map_name = map_info.get("map_name", "?")
-
-    # Determine base position from buildings/units
-    buildings = state.get("buildings_summary", [])
-    units = state.get("units_summary", [])
-    all_positions = [(b["cell_x"], b["cell_y"]) for b in buildings] + \
-                    [(u["cell_x"], u["cell_y"]) for u in units]
-    if all_positions:
-        base_x = sum(p[0] for p in all_positions) // len(all_positions)
-        base_y = sum(p[1] for p in all_positions) // len(all_positions)
-    else:
-        base_x, base_y = map_w // 2, map_h // 2
-
-    # Estimate enemy spawn — opposite side of map
-    enemy_x = max(2, min(map_w - 2, map_w - base_x))
-    enemy_y = max(2, min(map_h - 2, map_h - base_y))
-
-    # Determine faction and side
-    faction = state.get("faction", "")
-    allied_factions = {"england", "france", "germany"}
-    soviet_factions = {"russia", "ukraine"}
-    if faction in allied_factions:
-        side = "Allied"
-        barracks = "tent"
-    elif faction in soviet_factions:
-        side = "Soviet"
-        barracks = "barr"
-    else:
-        # Infer from available production or buildings
-        avail = state.get("available_production", [])
-        bldg_types = state.get("building_types", [])
-        if "tent" in avail or "tent" in bldg_types:
-            side, barracks = "Allied", "tent"
-        else:
-            side, barracks = "Soviet", "barr"
-
-    # Get tech tree — returns {side: [order]} dict
-    tech = get_tech_tree(side.lower())
-    tech_order = tech.get(side.lower(), tech.get("build_order", []))
-
-    # Get faction info for available units/buildings
-    faction_info = get_faction_info(faction) if faction else get_faction_info(side.lower())
-    avail_units = faction_info.get("available_units", []) if faction_info else []
-    avail_buildings = faction_info.get("available_buildings", []) if faction_info else []
-
-    # Format key units with costs
-    unit_lines = []
-    for utype in avail_units[:12]:  # Cap at 12 to keep concise
-        stats = get_unit_stats(utype)
-        if stats:
-            unit_lines.append(f"  {describe(utype)} — ${stats['cost']}, {stats.get('category', '?')}")
-
-    # Format key buildings with costs and power
-    bldg_lines = []
-    for btype in avail_buildings[:10]:
-        stats = get_building_stats(btype)
-        if stats:
-            power = stats.get("power", 0)
-            power_str = f", {power:+d} power" if power else ""
-            bldg_lines.append(f"  {describe(btype)} — ${stats['cost']}{power_str}")
-
-    # Calculate defense direction
-    dx = enemy_x - base_x
-    dy = enemy_y - base_y
-    dir_parts = []
-    if dy < -map_h // 6:
-        dir_parts.append("North")
-    elif dy > map_h // 6:
-        dir_parts.append("South")
-    if dx > map_w // 6:
-        dir_parts.append("East")
-    elif dx < -map_w // 6:
-        dir_parts.append("West")
-    defense_direction = "".join(dir_parts) if dir_parts else "Center"
-
-    parts = [
-        "## Strategic Briefing",
-        f"Map: {map_name} ({map_w}x{map_h})",
-        f"Your faction: {faction or side} ({side})",
-        f"Your base: ({base_x}, {base_y})",
-        f"Enemy likely near: ({enemy_x}, {enemy_y})",
-        f"Enemy approach direction: {defense_direction}",
-        "",
-        f"Tech tree: {' → '.join(describe(item) for item in tech_order[:8])}{'...' if len(tech_order) > 8 else ''}",
-        f"Barracks type: {describe(barracks)}",
-        "",
-        "Available units:",
-        *unit_lines,
-        "",
-        "Available buildings:",
-        *bldg_lines,
-    ]
-    return "\n".join(parts)
 
 
 def format_state_briefing(state: dict) -> str:
@@ -471,7 +344,7 @@ def _append_traced_message(
     _trace_message(trace, phase=phase, turn=turn, message=message)
 
 
-def _sanitize_messages(messages: list[dict], prompts=None) -> list[dict]:
+def _sanitize_messages(messages: list[dict]) -> list[dict]:
     """Merge consecutive same-role messages for strict-alternation models (e.g. Mistral).
 
     Some models require strict user/assistant alternation and reject sequences
@@ -483,7 +356,6 @@ def _sanitize_messages(messages: list[dict], prompts=None) -> list[dict]:
     if not messages:
         return messages
 
-    bridge = prompts.sanitize_bridge if prompts else "Acknowledged. Continuing."
     merged: list[dict] = [dict(messages[0])]
     for msg in messages[1:]:
         prev = merged[-1]
@@ -493,24 +365,18 @@ def _sanitize_messages(messages: list[dict], prompts=None) -> list[dict]:
             continue
         # Bridge: tool → user needs an assistant message in between
         if msg["role"] == "user" and prev["role"] == "tool":
-            merged.append({"role": "assistant", "content": bridge})
+            merged.append({"role": "assistant", "content": SANITIZE_BRIDGE})
         merged.append(msg)
     return merged
 
 
-async def chat_completion(
-    messages: list[dict],
-    tools: list[dict],
-    llm_config: LLMConfig,
-    verbose: bool = False,
-    prompts=None,
-) -> dict:
+async def chat_completion(messages: list[dict], tools: list[dict], llm_config: LLMConfig) -> dict:
     """Call an OpenAI-compatible chat completions API.
 
     Works with OpenRouter, Ollama, LM Studio, or any endpoint
     implementing the OpenAI Chat Completions spec with tool calling.
     """
-    clean_messages = _sanitize_messages(messages, prompts=prompts)
+    clean_messages = _sanitize_messages(messages)
     payload = {
         "model": llm_config.model,
         "messages": clean_messages,
@@ -531,11 +397,9 @@ async def chat_completion(
         headers["Authorization"] = f"Bearer {llm_config.api_key}"
 
     async with httpx.AsyncClient() as client:
-        if verbose:
-            n_msgs = len(clean_messages)
-            roles = [m.get("role", "?") for m in clean_messages]
-            print(f"  [LLM] Sending {n_msgs} messages to {llm_config.model}...")
-            print(f"  [LLM] Roles: {' → '.join(roles)}")
+        roles = [message.get("role", "?") for message in clean_messages]
+        print(f"  [LLM] Sending {len(clean_messages)} messages to {llm_config.model}...")
+        print(f"  [LLM] Roles: {' → '.join(roles)}")
 
         response = await client.post(
             llm_config.base_url,
@@ -558,18 +422,12 @@ async def chat_completion(
         if "error" in data:
             raise RuntimeError(f"LLM API error 500: {data['error']}")
 
-        if verbose:
-            usage = data.get("usage", {})
-            print(
-                f"  [LLM] Response: {usage.get('prompt_tokens', '?')} prompt + "
-                f"{usage.get('completion_tokens', '?')} completion tokens"
-            )
-
+        usage = data.get("usage", {})
+        print(f"  [LLM] Response: {usage.get('prompt_tokens', '?')} prompt + {usage.get('completion_tokens', '?')} completion tokens")
         return data
 
 
-def compress_history(messages: list[dict], keep_last: int = 40,
-                     trigger: int = 0, prompts=None, compression=None) -> list[dict]:
+def compress_history(messages: list[dict], keep_last: int = 40, trigger: int = 0) -> list[dict]:
     """Compress message history to stay within context limits.
 
     Keeps the system prompt and the last ``keep_last`` messages, replacing
@@ -580,8 +438,6 @@ def compress_history(messages: list[dict], keep_last: int = 40,
         keep_last: Number of recent messages to keep after compression.
         trigger: Compress when total messages exceed this threshold.
             0 (default) means ``keep_last * 2``.
-        prompts: PromptsConfig for customizable text.
-        compression: CompressionConfig controlling what to include in summary.
     """
     threshold = trigger if trigger > 0 else keep_last * 2
     if len(messages) <= threshold:
@@ -598,11 +454,6 @@ def compress_history(messages: list[dict], keep_last: int = 40,
     old_messages = messages[1:cut]
     recent = messages[cut:]
 
-    # Compression config defaults
-    inc_strategy = compression.include_strategy if compression else True
-    inc_military = compression.include_military if compression else True
-    inc_production = compression.include_production if compression else True
-
     # Extract game state context from old messages
     last_state = {}
     building_types = set()
@@ -612,7 +463,7 @@ def compress_history(messages: list[dict], keep_last: int = 40,
 
     for msg in old_messages:
         # Extract planning strategy from early user messages
-        if inc_strategy and msg.get("role") == "user" and not strategy_text:
+        if msg.get("role") == "user" and not strategy_text:
             content_str = msg.get("content", "")
             if isinstance(content_str, str):
                 for line in content_str.split("\n"):
@@ -636,11 +487,10 @@ def compress_history(messages: list[dict], keep_last: int = 40,
                 building_types.add(bt)
 
             # Track units produced (from build_unit notes)
-            if inc_production and "note" in content:
+            if "note" in content:
                 note = content["note"]
                 if isinstance(note, str) and "queued" in note:
                     # Extract unit/building name from "'name' ... queued"
-                    import re
                     m = re.search(r"'(\w+)'.*queued", note)
                     if m:
                         name = m.group(1)
@@ -672,16 +522,16 @@ def compress_history(messages: list[dict], keep_last: int = 40,
             f"{last_state.get('own_buildings', '?')} buildings"
         )
 
-    if inc_strategy and strategy_text:
+    if strategy_text:
         parts.append(strategy_text)
 
     if building_types:
         parts.append(f"Buildings built: {', '.join(sorted(building_types))}")
 
-    if inc_production and unit_types_produced:
+    if unit_types_produced:
         parts.append(f"Units produced: {', '.join(sorted(unit_types_produced))}")
 
-    if inc_military and last_state:
+    if last_state:
         mil = last_state.get("military", {})
         if mil:
             parts.append(
@@ -693,8 +543,7 @@ def compress_history(messages: list[dict], keep_last: int = 40,
         unique = list(dict.fromkeys(errors))[-3:]
         parts.append(f"Recent issues: {'; '.join(unique)}")
 
-    suffix = prompts.compression_suffix if prompts else "Game continues from current state."
-    parts.append(suffix)
+    parts.append(COMPRESSION_SUFFIX)
 
     return [
         system,
@@ -703,20 +552,12 @@ def compress_history(messages: list[dict], keep_last: int = 40,
     ]
 
 
-async def run_agent(config, verbose: bool = False, trace: list | None = None):
-    """Connect to OpenRA-RL and play a game using an LLM agent."""
-    url = config.agent.server_url
-    llm_config = config.llm
-    max_turns = config.agent.max_turns
-    max_time = config.agent.max_time_s
-    run_id = new_run_id()
-
-    # Auto-increase timeout for local models (they're slower than cloud APIs)
-    is_local = any(h in llm_config.base_url for h in ("localhost", "127.0.0.1"))
+async def run_agent(server_url: str, llm_config: LLMConfig, trace: list):
+    is_local = any(host in llm_config.base_url for host in ("localhost", "127.0.0.1"))
     if is_local and llm_config.request_timeout_s <= 120.0:
         llm_config = llm_config.model_copy(update={"request_timeout_s": 300.0})
 
-    print(f"Connecting to {url}...")
+    print(f"Connecting to {server_url}...")
     print(f"Model: {llm_config.model} @ {llm_config.base_url}")
     if is_local:
         print(f"Timeout: {int(llm_config.request_timeout_s)}s (local model)")
@@ -725,8 +566,8 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
         print("Checking model route for tool-calling support...")
         try:
             preflight_ok, preflight_err = await _preflight_tool_calling_support(llm_config)
-        except Exception as e:
-            print(f"  [ERROR] Preflight check failed: {e}")
+        except Exception as error:
+            print(f"  [ERROR] Preflight check failed: {error}")
             print("  Aborting before game launch (no match started).")
             return
         if not preflight_ok:
@@ -734,50 +575,32 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
             print("  Aborting before game launch (no match started).")
             return
 
-    async with OpenRAMCPClient(base_url=url, message_timeout_s=300.0) as env:
+    async with OpenRAMCPClient(base_url=server_url, message_timeout_s=300.0) as env:
         print("Resetting environment (launching OpenRA)...")
         await env.reset()
 
-        # Discover and convert tools
         mcp_tools = await env.list_tools()
         openai_tools = mcp_tools_to_openai(mcp_tools)
-        tool_names = {t["function"]["name"] for t in openai_tools}
+        tool_names = {tool["function"]["name"] for tool in openai_tools}
         print(f"Discovered {len(mcp_tools)} MCP tools")
+        for tool in mcp_tools:
+            print(f"  - {tool.name}: {tool.description[:60]}...")
 
-        if verbose:
-            for t in mcp_tools:
-                print(f"  - {t.name}: {t.description[:60]}...")
-
-        # Initialize conversation
-        system_prompt = load_system_prompt(config)
-        trace_messages: list[dict[str, Any]] = trace if trace is not None else []
-        match_map_name = ""
-
-        # ─── Cross-Episode Memory (ERL) ─────────────────────────────
-        memory = None
-        event_tracker = None
-        agent_cfg = config.agent
-        if getattr(agent_cfg, "memory_enabled", True):
-            from pathlib import Path
-            from openra_env.bots.llm.memory import GameMemory, EventTracker
-            memory_dir = Path(getattr(agent_cfg, "memory_dir", "~/.openra-rl/memory")).expanduser()
-            memory = GameMemory(memory_dir)
-            event_tracker = EventTracker()
-            memory_context = memory.get_context(
-                max_entries=getattr(agent_cfg, "memory_max_entries", 5)
-            )
-            if memory_context:
-                system_prompt += f"\n\n## 历史对局经验\n{memory_context}"
-                print(f"Loaded {memory.episode_count} episodes from memory (win rate: {memory.win_rate:.0%})")
-            elif memory.episode_count > 0:
-                print(f"Memory: {memory.episode_count} episodes loaded")
-            else:
-                print("Memory: empty (first game)")
+        system_prompt = SYSTEM_PROMPT
+        memory = GameMemory(MEMORY_DIR)
+        event_tracker = EventTracker()
+        memory_context = memory.get_context(max_entries=MEMORY_MAX_ENTRIES)
+        if memory_context:
+            system_prompt += f"\n\n## 历史对局经验\n{memory_context}"
+            print(f"Loaded {memory.episode_count} episodes from memory (win rate: {memory.win_rate:.0%})")
+        elif memory.episode_count > 0:
+            print(f"Memory: {memory.episode_count} episodes loaded")
+        else:
+            print("Memory: empty (first game)")
 
         messages = [{"role": "system", "content": system_prompt}]
-        _trace_message(trace_messages, phase="setup", turn=0, message=messages[0])
+        _trace_message(trace, phase="setup", turn=0, message=messages[0])
 
-        # ─── Pre-Game Planning Phase ──────────────────────────────────
         planning_strategy = ""
         planning_briefing = ""
         planning_status = await env.call_tool("get_planning_status")
@@ -789,56 +612,20 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
 
             if planning_data.get("planning_active"):
                 max_planning_turns = planning_data.get("max_turns", 10)
-                opponent_summary = planning_data.get("opponent_summary", "")
-                match_map_name = planning_data.get("map", {}).get("map_name", "")
+                _append_traced_message(messages, trace, phase="planning", turn=0, message={"role": "user", "content": LOBBY_PLANNING_PROMPT.format(briefing=planning_briefing)})
 
-                prompts = config.prompts
-                planning_prompt = prompts.planning_prompt.format(
-                    max_turns=max_planning_turns,
-                    map_name=planning_data.get("map", {}).get("map_name", "?"),
-                    map_width=planning_data.get("map", {}).get("width", "?"),
-                    map_height=planning_data.get("map", {}).get("height", "?"),
-                    base_x=planning_data.get("base_position", {}).get("x", "?"),
-                    base_y=planning_data.get("base_position", {}).get("y", "?"),
-                    enemy_x=planning_data.get("enemy_estimated_position", {}).get("x", "?"),
-                    enemy_y=planning_data.get("enemy_estimated_position", {}).get("y", "?"),
-                    faction=planning_data.get("your_faction", "?"),
-                    side=planning_data.get("your_side", "?"),
-                    opponent_summary=opponent_summary,
-                    planning_nudge=prompts.planning_nudge,
-                    briefing=planning_data.get("briefing", ""),
-                )
-                _append_traced_message(
-                    messages,
-                    trace_messages,
-                    phase="planning",
-                    turn=0,
-                    message={"role": "user", "content": planning_prompt},
-                )
-
-                # Planning loop (bounded by max_planning_turns + margin)
                 planning_done = False
                 for planning_turn in range(max_planning_turns + 2):
                     try:
-                        response = await chat_completion(messages, openai_tools, llm_config, verbose, prompts=config.prompts)
-                    except (RuntimeError, httpx.ReadTimeout, httpx.ConnectTimeout) as e:
-                        print(f"  [Planning] API error: {e}")
+                        response = await chat_completion(messages, openai_tools, llm_config)
+                    except (RuntimeError, httpx.ReadTimeout, httpx.ConnectTimeout) as error:
+                        print(f"  [Planning] API error: {error}")
                         print("  Skipping planning phase.")
                         break
-                    if response is None:
-                        break
 
-                    choice = response["choices"][0]
-                    assistant_msg = choice["message"]
-                    _append_traced_message(
-                        messages,
-                        trace_messages,
-                        phase="planning",
-                        turn=planning_turn + 1,
-                        message=assistant_msg,
-                    )
-
-                    if verbose and assistant_msg.get("content"):
+                    assistant_msg = response["choices"][0]["message"]
+                    _append_traced_message(messages, trace, phase="planning", turn=planning_turn + 1, message=assistant_msg)
+                    if assistant_msg.get("content"):
                         print(f"  [Planning] {assistant_msg['content'][:200]}")
 
                     tool_calls = assistant_msg.get("tool_calls", [])
@@ -846,60 +633,38 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
                         result = await env.call_tool("end_planning_phase", strategy=assistant_msg["content"])
                         planning_strategy = result.get("strategy", "")
                         planning_done = True
-                        _trace_message(trace_messages, phase="planning", turn=planning_turn + 1, message={"role": "tool", "content": json.dumps(result)})
-                        if verbose:
-                            print(f"  [Planning] Turn budget used, reply taken as strategy: {planning_strategy[:150]}...")
+                        _trace_message(trace, phase="planning", turn=planning_turn + 1, message={"role": "tool", "content": json.dumps(result)})
+                        print(f"  [Planning] Turn budget used, reply taken as strategy: {planning_strategy[:150]}...")
                         break
                     if not tool_calls:
-                        _append_traced_message(
-                            messages,
-                            trace_messages,
-                            phase="planning",
-                            turn=planning_turn + 1,
-                            message={
-                                "role": "user",
-                                "content": prompts.planning_nudge,
-                            },
-                        )
+                        _append_traced_message(messages, trace, phase="planning", turn=planning_turn + 1, message={"role": "user", "content": PLANNING_NUDGE})
                         continue
 
-                    for tc in tool_calls:
-                        fn_name = tc["function"]["name"]
+                    for tool_call in tool_calls:
+                        fn_name = tool_call["function"]["name"]
                         try:
-                            fn_args = json.loads(tc["function"].get("arguments", "{}"))
+                            fn_args = json.loads(tool_call["function"].get("arguments", "{}"))
                         except (json.JSONDecodeError, TypeError):
                             fn_args = {}
 
-                        if verbose:
-                            args_str = json.dumps(fn_args)
-                            if len(args_str) > 80:
-                                args_str = args_str[:80] + "..."
-                            print(f"  [Planning Tool] {fn_name}({args_str})")
+                        args_str = json.dumps(fn_args)
+                        if len(args_str) > 80:
+                            args_str = args_str[:80] + "..."
+                        print(f"  [Planning Tool] {fn_name}({args_str})")
 
                         try:
                             result = await env.call_tool(fn_name, **args_from_llm(fn_args))
-                        except Exception as e:
-                            result = {"error": str(e)}
+                        except Exception as error:
+                            result = {"error": str(error)}
 
-                        _append_traced_message(
-                            messages,
-                            trace_messages,
-                            phase="planning",
-                            turn=planning_turn + 1,
-                            message={
-                                "role": "tool",
-                                "tool_call_id": tc["id"],
-                                "content": json.dumps(for_llm(result)) if not isinstance(result, str) else result,
-                            },
-                        )
+                        content = json.dumps(for_llm(result)) if not isinstance(result, str) else result
+                        _append_traced_message(messages, trace, phase="planning", turn=planning_turn + 1, message={"role": "tool", "tool_call_id": tool_call["id"], "content": content})
 
-                        # Check if planning ended
                         if isinstance(result, dict):
                             if result.get("planning_complete"):
                                 planning_strategy = result.get("strategy", "")
                                 planning_done = True
-                                if verbose:
-                                    print(f"  [Planning] Strategy: {planning_strategy[:150]}...")
+                                print(f"  [Planning] Strategy: {planning_strategy[:150]}...")
                             elif result.get("planning_expired"):
                                 planning_strategy = result.get("strategy", "")
                                 planning_done = True
@@ -909,628 +674,256 @@ async def run_agent(config, verbose: bool = False, trace: list | None = None):
                         break
 
                 if not planning_done:
-                    # Force end planning
                     try:
-                        result = await env.call_tool(
-                            "end_planning_phase",
-                            strategy="(planning timed out, no explicit strategy)"
-                        )
+                        result = await env.call_tool("end_planning_phase", strategy="(planning timed out, no explicit strategy)")
                         planning_strategy = result.get("strategy", "")
-                        _append_traced_message(
-                            messages,
-                            trace_messages,
-                            phase="planning",
-                            turn=max_planning_turns + 1,
-                            message={
-                                "role": "tool",
-                                "tool_call_id": "forced-end-planning",
-                                "content": json.dumps(result) if not isinstance(result, str) else result,
-                            },
-                        )
+                        content = json.dumps(result) if not isinstance(result, str) else result
+                        _append_traced_message(messages, trace, phase="planning", turn=max_planning_turns + 1, message={"role": "tool", "tool_call_id": "forced-end-planning", "content": content})
                     except Exception:
                         pass
                     print("  Planning phase timed out, proceeding to gameplay.")
 
                 print(f"Planning phase complete. Strategy recorded: {bool(planning_strategy)}")
             else:
-                if verbose:
-                    print(f"  Planning: {planning_data.get('message', 'skipped')}")
+                print(f"  Planning: {planning_data.get('message', 'skipped')}")
 
-        # ─── Game Start ───────────────────────────────────────────────
-        # Reset messages to just system prompt — planning context is captured
-        # in the strategy text below. This avoids tool/user role alternation
-        # issues with models that enforce strict message ordering (e.g. Mistral).
-        messages = [messages[0]]  # keep only system prompt
-
+        messages = [messages[0]]
         state = await env.call_tool("get_game_state")
-        match_map_name = match_map_name or state.get("map", {}).get("map_name", "")
-        briefing = compose_pregame_briefing(state)
-
-        strategy_section = ""
-        if planning_strategy:
-            strategy_section = f"\n\n## Your Pre-Game Strategy\n{planning_strategy}\n"
-
-        # Find MCV unit ID and barracks type for context
-        mcv_id = None
-        for u in state.get("units_summary", []):
-            if u.get("type") == "mcv":
-                mcv_id = u["id"]
-                break
-        faction = state.get("faction", "")
-        barracks_type = "tent" if faction in {"england", "france", "germany"} else "barr"
-
+        strategy_section = f"\n\n## Your Pre-Game Strategy\n{planning_strategy}\n" if planning_strategy else ""
+        mcv_id = next((unit["id"] for unit in state.get("units_summary", []) if unit.get("type") == "mcv"), None)
         mcv_note = f" Your MCV is unit {mcv_id}." if mcv_id else ""
-
         gameplay_tools = [tool for tool in openai_tools if tool["function"]["name"] not in PLANNING_PHASE_TOOLS]
         print(f"Gameplay offers {len(gameplay_tools)} of {len(openai_tools)} tools; planning-phase tools removed")
-
-        game_start_prompts = config.prompts
-        _append_traced_message(
-            messages,
-            trace_messages,
-            phase="gameplay",
-            turn=0,
-            message={
-                "role": "user",
-                "content": game_start_prompts.game_start.format(
-                    strategy_section=strategy_section,
-                    briefing=briefing,
-                    planning_briefing=planning_briefing,
-                    barracks_type=barracks_type,
-                    mcv_note=mcv_note,
-                ),
-            },
-        )
+        game_start = LOBBY_GAME_START.format(strategy_section=strategy_section, planning_briefing=planning_briefing, mcv_note=mcv_note)
+        _append_traced_message(messages, trace, phase="gameplay", turn=0, message={"role": "user", "content": game_start})
 
         total_tool_calls = 0
         total_api_calls = 0
         start_time = time.time()
         game_done = False
-        encountered_agent_error = False
         consecutive_errors = 0
-        MAX_CONSECUTIVE_ERRORS = 3
-
-        # In-game checkpoint: periodic strategy evaluation
-        CHECKPOINT_INTERVAL = getattr(config.agent, "checkpoint_interval", 3000)
-        _last_checkpoint_tick = 0
-        _checkpoint_just_fired = False
+        last_checkpoint_tick = 0
+        checkpoint_just_fired = False
 
         turn = 0
         while True:
-            # Check limits
             elapsed = time.time() - start_time
-            if max_time and elapsed >= max_time:
-                print(f"\n  TIME LIMIT reached ({max_time}s). Stopping.")
-                break
-            if max_turns and turn >= max_turns:
+            if elapsed >= MAX_TIME_S:
+                print(f"\n  TIME LIMIT reached ({MAX_TIME_S}s). Stopping.")
                 break
             turn += 1
 
-            # Compress history periodically (unless disabled)
             if llm_config.compression_strategy != "none":
-                messages = compress_history(
-                    messages, keep_last=llm_config.keep_last_messages,
-                    trigger=llm_config.compression_trigger,
-                    prompts=config.prompts,
-                    compression=config.prompts.compression)
+                messages = compress_history(messages, keep_last=llm_config.keep_last_messages, trigger=llm_config.compression_trigger)
 
-            # Inject state briefing before LLM thinks (skip first turn — initial state already provided)
             if total_api_calls > 0:
                 try:
                     briefing_state = await env.call_tool("get_game_state")
-                    # Track in-game events for cross-episode reflection
-                    if event_tracker and isinstance(briefing_state, dict):
+                    if isinstance(briefing_state, dict):
                         event_tracker.update_from_state(briefing_state)
                     briefing = format_state_briefing(briefing_state)
                     if briefing:
-                        _append_traced_message(
-                            messages,
-                            trace_messages,
-                            phase="gameplay",
-                            turn=turn,
-                            message={"role": "user", "content": briefing},
-                        )
-                        if verbose:
-                            # Print just the alerts
-                            for a in briefing_state.get("alerts", []):
-                                print(f"  [ALERT] {a}")
-                    # Check game over from briefing
+                        _append_traced_message(messages, trace, phase="gameplay", turn=turn, message={"role": "user", "content": briefing})
+                        for alert in briefing_state.get("alerts", []):
+                            print(f"  [ALERT] {alert}")
                     if isinstance(briefing_state, dict) and briefing_state.get("done"):
                         game_done = True
                         print(f"\n  GAME OVER: {briefing_state.get('result', '?').upper()} at tick {briefing_state.get('tick', '?')}")
                         break
-                    # ─── In-Game Checkpoint Evaluation ───────────
-                    _cur_tick = briefing_state.get("tick", 0) if isinstance(briefing_state, dict) else 0
-                    if (CHECKPOINT_INTERVAL > 0
-                            and _cur_tick - _last_checkpoint_tick >= CHECKPOINT_INTERVAL
-                            and _cur_tick > 0):
-                        _last_checkpoint_tick = _cur_tick
-                        _mil = briefing_state.get("military", {})
-                        _eco = briefing_state.get("economy", {})
-                        _kd = _mil.get("kills_cost", 0) / max(_mil.get("deaths_cost", 1), 1)
-                        _timeline = event_tracker.format_timeline() if event_tracker else ""
-                        _checkpoint_msg = (
-                            f"STRATEGY CHECKPOINT (t={_cur_tick}, ~{_cur_tick // 25}s)\n"
-                            f"K/D value ratio: {_kd:.2f} | "
-                            f"Army: ${_mil.get('army_value', 0)} | "
-                            f"Cash: ${_eco.get('cash', 0)}\n"
-                        )
-                        if _timeline:
-                            _checkpoint_msg += f"{_timeline}\n"
-                        _checkpoint_msg += (
-                            "Evaluate the current situation and adjust strategy. "
-                            "If the current approach is working, continue. "
-                            "If not, state clearly what needs to change."
-                        )
-                        _append_traced_message(
-                            messages,
-                            trace_messages,
-                            phase="gameplay",
-                            turn=turn,
-                            message={
-                                "role": "user",
-                                "content": _checkpoint_msg,
-                            },
-                        )
-                        _checkpoint_just_fired = True
-                        if verbose:
-                            print(f"\n  {'=' * 50}")
-                            print(f"  >>> CHECKPOINT FIRED at t={_cur_tick} (~{_cur_tick // 25}s)")
-                            print(f"  >>> K/D={_kd:.2f} | army=${_mil.get('army_value', 0)} | cash=${_eco.get('cash', 0)}")
-                            print(f"  {'=' * 50}")
-
+                    current_tick = briefing_state.get("tick", 0) if isinstance(briefing_state, dict) else 0
+                    if current_tick - last_checkpoint_tick >= CHECKPOINT_INTERVAL and current_tick > 0:
+                        last_checkpoint_tick = current_tick
+                        military = briefing_state.get("military", {})
+                        economy = briefing_state.get("economy", {})
+                        kill_ratio = military.get("kills_cost", 0) / max(military.get("deaths_cost", 1), 1)
+                        timeline = event_tracker.format_timeline()
+                        checkpoint = f"STRATEGY CHECKPOINT (t={current_tick}, ~{current_tick // 25}s)\nK/D value ratio: {kill_ratio:.2f} | Army: ${military.get('army_value', 0)} | Cash: ${economy.get('cash', 0)}\n"
+                        if timeline:
+                            checkpoint += f"{timeline}\n"
+                        checkpoint += "Evaluate the current situation and adjust strategy. If the current approach is working, continue. If not, state clearly what needs to change."
+                        _append_traced_message(messages, trace, phase="gameplay", turn=turn, message={"role": "user", "content": checkpoint})
+                        checkpoint_just_fired = True
+                        print(f"\n  {'=' * 50}")
+                        print(f"  >>> CHECKPOINT FIRED at t={current_tick} (~{current_tick // 25}s)")
+                        print(f"  >>> K/D={kill_ratio:.2f} | army=${military.get('army_value', 0)} | cash=${economy.get('cash', 0)}")
+                        print(f"  {'=' * 50}")
                 except Exception:
                     pass
 
-            # Call LLM with retry for rate limits
             response = None
-            max_retries = llm_config.max_retries
-            is_local = any(h in llm_config.base_url for h in ("localhost", "127.0.0.1"))
-            for attempt in range(max_retries):
+            for attempt in range(llm_config.max_retries):
                 try:
-                    response = await chat_completion(messages, gameplay_tools, llm_config, verbose, prompts=config.prompts)
+                    response = await chat_completion(messages, gameplay_tools, llm_config)
                     break
                 except (httpx.ReadTimeout, httpx.ConnectTimeout):
                     timeout_s = int(llm_config.request_timeout_s)
                     print(f"\n  [ERROR] Request timed out after {timeout_s}s.")
-                    encountered_agent_error = True
                     if is_local:
-                        print("  [HINT] Local models can be slow. Increase timeout in config.yaml:")
+                        print("  [HINT] Local models can be slow. Increase the timeout in ~/.openra-rl/config.yaml:")
                         print(f"         llm.request_timeout_s: {timeout_s * 2}")
                     break
-                except RuntimeError as e:
-                    err_str = str(e)
-                    retriable = any(code in err_str for code in ("429", "500", "502", "503", "504"))
-                    if retriable and attempt < max_retries - 1:
+                except RuntimeError as error:
+                    retriable = any(code in str(error) for code in ("429", "500", "502", "503", "504"))
+                    if retriable and attempt < llm_config.max_retries - 1:
                         wait = llm_config.retry_backoff_s * (attempt + 1)
-                        print(f"\n  [RETRY] Provider error, waiting {wait}s ({attempt + 1}/{max_retries})...")
-                        print(f"          {e}")
+                        print(f"\n  [RETRY] Provider error, waiting {wait}s ({attempt + 1}/{llm_config.max_retries})...")
+                        print(f"          {error}")
                         await asyncio.sleep(wait)
                     else:
-                        print(f"\n  [ERROR] API call failed: {e}")
-                        encountered_agent_error = True
+                        print(f"\n  [ERROR] API call failed: {error}")
                         break
             if response is None:
                 print("  [ERROR] Stopping agent.")
-                encountered_agent_error = True
                 break
 
             total_api_calls += 1
-            choice = response["choices"][0]
-            assistant_msg = choice["message"]
+            assistant_msg = response["choices"][0]["message"]
+            _append_traced_message(messages, trace, phase="gameplay", turn=turn, message=assistant_msg)
 
-            # Add assistant response to history
-            _append_traced_message(
-                messages,
-                trace_messages,
-                phase="gameplay",
-                turn=turn,
-                message=assistant_msg,
-            )
-
-            # Print assistant's reasoning
-            if assistant_msg.get("content") and verbose:
-                if _checkpoint_just_fired:
+            if assistant_msg.get("content"):
+                if checkpoint_just_fired:
                     print(f"\n  {'~' * 50}")
                     print("  <<< CHECKPOINT RESPONSE >>>")
                     print(f"  {assistant_msg['content'][:800]}")
                     print(f"  {'~' * 50}")
-                    _checkpoint_just_fired = False
+                    checkpoint_just_fired = False
                 else:
                     print(f"\n  [LLM thinks] {assistant_msg['content'][:500]}")
 
-            # Handle tool calls
             tool_calls = assistant_msg.get("tool_calls", [])
             if not tool_calls:
-                # No tool calls — prompt to act
-                if verbose:
-                    content = assistant_msg.get("content", "(no content)")
-                    print(f"  [LLM] No tool calls. Response: {content[:100]}")
-                _append_traced_message(
-                    messages,
-                    trace_messages,
-                    phase="gameplay",
-                    turn=turn,
-                    message={
-                        "role": "user",
-                        "content": config.prompts.no_tool_nudge,
-                    },
-                )
+                content = assistant_msg.get("content", "(no content)")
+                print(f"  [LLM] No tool calls. Response: {content[:100]}")
+                _append_traced_message(messages, trace, phase="gameplay", turn=turn, message={"role": "user", "content": NO_TOOL_NUDGE})
                 continue
 
-            # Execute each tool call
-            for tc in tool_calls:
-                fn_name = tc["function"]["name"]
+            for tool_call in tool_calls:
+                fn_name = tool_call["function"]["name"]
                 try:
-                    fn_args = json.loads(tc["function"].get("arguments", "{}"))
+                    fn_args = json.loads(tool_call["function"].get("arguments", "{}"))
                 except (json.JSONDecodeError, TypeError):
                     fn_args = {}
 
                 total_tool_calls += 1
-
-                if verbose:
-                    args_str = json.dumps(fn_args)
-                    if len(args_str) > 80:
-                        args_str = args_str[:80] + "..."
-                    print(f"  [Tool] {fn_name}({args_str})")
+                args_str = json.dumps(fn_args)
+                if len(args_str) > 80:
+                    args_str = args_str[:80] + "..."
+                print(f"  [Tool] {fn_name}({args_str})")
 
                 try:
                     result = await env.call_tool(fn_name, **args_from_llm(fn_args))
                     consecutive_errors = 0
-                    # Track tool results for cross-episode reflection
-                    if event_tracker and isinstance(result, dict):
-                        _tick = result.get("tick", 0)
-                        event_tracker.update_from_tool_result(fn_name, fn_args, result, _tick)
-                except Exception as e:
-                    result = {"error": str(e)}
-                    # Suggest similar tools for unknown tool errors
+                    if isinstance(result, dict):
+                        event_tracker.update_from_tool_result(fn_name, fn_args, result, result.get("tick", 0))
+                except Exception as error:
+                    result = {"error": str(error)}
                     if fn_name not in tool_names:
-                        import difflib
                         close = difflib.get_close_matches(fn_name, tool_names, n=3, cutoff=0.4)
-                        # Always include canonical build tools for build-related names
-                        build_keywords = {"build", "place", "train", "produce", "construct"}
-                        if any(kw in fn_name.lower() for kw in build_keywords):
-                            for bt in ("build_unit", "build_structure", "build_and_place"):
-                                if bt in tool_names and bt not in close:
-                                    close.append(bt)
+                        if any(keyword in fn_name.lower() for keyword in BUILD_KEYWORDS):
+                            close += [build_tool for build_tool in BUILD_TOOLS if build_tool in tool_names and build_tool not in close]
                         if close:
                             result["suggested_tools"] = close
 
-                # Detect game connection lost
                 if isinstance(result, dict) and "connection lost" in str(result.get("error", "")).lower():
                     consecutive_errors += 1
                     if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
                         print(f"\n  GAME CRASHED: {consecutive_errors} consecutive connection errors. Stopping.")
-                        encountered_agent_error = True
                         game_done = True
 
-                # Format result for message
-                result_str = json.dumps(for_llm(result)) if not isinstance(result, str) else result
+                content = json.dumps(for_llm(result)) if not isinstance(result, str) else result
+                _append_traced_message(messages, trace, phase="gameplay", turn=turn, message={"role": "tool", "tool_call_id": tool_call["id"], "content": content})
 
-                _append_traced_message(
-                    messages,
-                    trace_messages,
-                    phase="gameplay",
-                    turn=turn,
-                    message={
-                        "role": "tool",
-                        "tool_call_id": tc["id"],
-                        "content": result_str,
-                    },
-                )
-
-                # Check for game over
                 if isinstance(result, dict) and result.get("done"):
                     game_done = True
                     print(f"\n  GAME OVER: {result.get('result', '?').upper()} at tick {result.get('tick', '?')}")
 
-                if verbose and isinstance(result, dict):
+                if isinstance(result, dict):
                     result_preview = json.dumps(result)
                     if len(result_preview) > 500:
                         result_preview = result_preview[:500] + "..."
                     print(f"  [Result] {result_preview}")
 
-            # Status update
             if total_api_calls % 5 == 0 or game_done:
                 elapsed = time.time() - start_time
-                limit_str = f"/{max_turns}" if max_turns else ""
-                time_str = f"{elapsed:.0f}/{max_time}s" if max_time else f"{elapsed:.0f}s"
-                print(
-                    f"  Turn {turn}{limit_str} | "
-                    f"API calls: {total_api_calls} | "
-                    f"Tool calls: {total_tool_calls} | "
-                    f"Time: {time_str}"
-                )
+                print(f"  Turn {turn} | API calls: {total_api_calls} | Tool calls: {total_tool_calls} | Time: {elapsed:.0f}/{MAX_TIME_S}s")
 
             if game_done:
                 break
 
-            # Check finish reason
-            if choice.get("finish_reason") == "stop" and not tool_calls:
-                _append_traced_message(
-                    messages,
-                    trace_messages,
-                    phase="gameplay",
-                    turn=turn,
-                    message={
-                        "role": "user",
-                        "content": config.prompts.continue_nudge,
-                    },
-                )
-
-        # Surrender so the replay has a proper ending
-        if not game_done:
-            try:
-                await env.call_tool("surrender")
-                print("\n  Surrendered (replay will have proper ending)")
-            except Exception:
-                pass
-
-        # Final report
         elapsed = time.time() - start_time
         print()
         print("=" * 70)
         print(f"Agent finished after {total_api_calls} API calls, {total_tool_calls} tool calls")
         print(f"Time: {elapsed:.1f}s ({elapsed / max(total_api_calls, 1):.1f}s per API call)")
 
-        # Get final state and scorecard
         final = {}
-        mil = {}
-        eco = {}
         try:
             final = await env.call_tool("get_game_state")
-            mil = final.get("military", {})
-            eco = final.get("economy", {})
+            military = final.get("military", {})
+            economy = final.get("economy", {})
             print(f"Result: {final.get('result', 'ongoing').upper()}")
             print()
             print("--- SCORECARD ---")
             print(f"  Planning:         {'ON — ' + planning_strategy[:100] if planning_strategy else 'OFF'}")
             print(f"  Ticks played:     {final.get('tick', '?')}")
-            print(f"  Units killed:     {mil.get('units_killed', 0)} (value: ${mil.get('kills_cost', 0)})")
-            print(f"  Units lost:       {mil.get('units_lost', 0)} (value: ${mil.get('deaths_cost', 0)})")
-            print(f"  Buildings killed: {mil.get('buildings_killed', 0)}")
-            print(f"  Buildings lost:   {mil.get('buildings_lost', 0)}")
-            print(f"  Army value:       ${mil.get('army_value', 0)}")
-            print(f"  Assets value:     ${mil.get('assets_value', 0)}")
-            print(f"  Experience:       {mil.get('experience', 0)}")
-            print(f"  Orders issued:    {mil.get('order_count', 0)}")
-            print(f"  Cash remaining:   ${eco.get('cash', 0)}")
-            print(f"  K/D cost ratio:   {mil.get('kills_cost', 0) / max(mil.get('deaths_cost', 1), 1):.2f}")
+            print(f"  Units killed:     {military.get('units_killed', 0)} (value: ${military.get('kills_cost', 0)})")
+            print(f"  Units lost:       {military.get('units_lost', 0)} (value: ${military.get('deaths_cost', 0)})")
+            print(f"  Buildings killed: {military.get('buildings_killed', 0)}")
+            print(f"  Buildings lost:   {military.get('buildings_lost', 0)}")
+            print(f"  Army value:       ${military.get('army_value', 0)}")
+            print(f"  Assets value:     ${military.get('assets_value', 0)}")
+            print(f"  Experience:       {military.get('experience', 0)}")
+            print(f"  Orders issued:    {military.get('order_count', 0)}")
+            print(f"  Cash remaining:   ${economy.get('cash', 0)}")
+            print(f"  K/D cost ratio:   {military.get('kills_cost', 0) / max(military.get('deaths_cost', 1), 1):.2f}")
             print(f"  Own units:        {final.get('own_units', '?')}")
             print(f"  Own buildings:    {final.get('own_buildings', '?')}")
             print(f"  Explored:         {final.get('explored_percent', 0)}%")
-            rv = final.get("reward_vector", {})
-            if rv:
+            reward_vector = final.get("reward_vector", {})
+            if reward_vector:
                 print("  Reward vector:")
-                for dim, val in rv.items():
-                    print(f"    {dim:15s} {val:+.3f}")
+                for dimension, value in reward_vector.items():
+                    print(f"    {dimension:15s} {value:+.3f}")
             print()
-        except Exception as e:
-            print(f"  (could not get final state: {e})")
+        except Exception as error:
+            print(f"  (could not get final state: {error})")
 
-        # Get replay
-        replay = {}
-        replay_filename = ""
         try:
-            replay = await env.call_tool("get_replay_path")
-            if replay.get("path"):
-                print(f"Replay: {replay['path']}")
-                replay_filename = Path(replay["path"]).name
-        except Exception:
-            pass
-
-        # ─── Cross-Episode Reflection (ERL) ─────────────────────────
-        if memory is not None:
-            try:
-                _final = final  # reuse final state from scorecard
-                _result = _final.get("result", "ongoing")
-                _ticks = _final.get("tick", 0)
-                _faction = _final.get("faction", "unknown")
-                _mil = _final.get("military", {})
-                _eco = _final.get("economy", {})
-                _stats = {
-                    "units_killed": _mil.get("units_killed", 0),
-                    "units_lost": _mil.get("units_lost", 0),
-                    "kills_cost": _mil.get("kills_cost", 0),
-                    "deaths_cost": _mil.get("deaths_cost", 0),
-                    "buildings_killed": _mil.get("buildings_killed", 0),
-                    "buildings_lost": _mil.get("buildings_lost", 0),
-                    "army_value": _mil.get("army_value", 0),
-                    "cash_remaining": _eco.get("cash", 0),
-                }
-                _opponent = getattr(config.opponent, "bot_type", "unknown")
-
-                from openra_env.bots.llm.memory import build_reflection_prompt, parse_reflection_response
-                _event_timeline = ""
-                if event_tracker:
-                    _event_timeline = event_tracker.format_timeline()
-                _ref_prompt = build_reflection_prompt(
-                    result=_result, ticks=_ticks, faction=_faction,
-                    opponent=_opponent, stats=_stats,
-                    planning_strategy=planning_strategy,
-                    event_timeline=_event_timeline,
-                )
-                print("Generating post-game reflection...")
-                _ref_response = await chat_completion(
-                    [{"role": "system", "content": "You are an RTS game analyst. Provide concise match analysis."},
-                     {"role": "user", "content": _ref_prompt}],
-                    tools=[], llm_config=llm_config, verbose=False,
-                    prompts=config.prompts,
-                )
-                if _ref_response:
-                    _ref_text = _ref_response["choices"][0]["message"].get("content", "")
-                    _reflection, _lessons = parse_reflection_response(_ref_text)
-                    _events = event_tracker.summary() if event_tracker else []
-                    memory.add_episode(
-                        result=_result, ticks=_ticks, faction=_faction,
-                        opponent=_opponent, stats=_stats,
-                        reflection=_reflection, lessons=_lessons,
-                        events=_events,
-                    )
-                    memory.save()
-                    print(f"Memory saved: episode #{memory.episode_count} ({_result})")
-                    if _reflection:
-                        print(f"  Reflection: {_reflection[:150]}")
-                    for i, lesson in enumerate(_lessons, 1):
-                        print(f"  Lesson {i}: {lesson}")
-                else:
-                    # LLM unavailable — save stats without reflection
-                    _events = event_tracker.summary() if event_tracker else []
-                    memory.add_episode(
-                        result=_result, ticks=_ticks, faction=_faction,
-                        opponent=_opponent, stats=_stats,
-                        reflection="(reflection unavailable)", lessons=[],
-                        events=_events,
-                    )
-                    memory.save()
-                    print(f"Memory saved: episode #{memory.episode_count} (no reflection)")
-            except Exception as e:
-                print(f"  [Memory] Reflection failed: {e}")
-
-        # Auto-export bench submission JSON (always local, upload gated on errors)
-        should_export, should_upload, skip_reason = _bench_export_policy(encountered_agent_error)
-        bench_export_path = ""
-        resolved_name = config.agent.agent_name or llm_config.model
-        try:
-            from datetime import datetime, timezone
-            from pathlib import Path
-
-            sub = {
-                "run_id": run_id,
-                "agent_name": resolved_name,
-                "agent_type": config.agent.agent_type or "LLM",
-                "agent_url": config.agent.agent_url,
-                "opponent": config.opponent.bot_type.capitalize(),
-                "games": 1,
-                "result": final.get("result", ""),
-                "win": final.get("result") == "win",
+            military = final.get("military", {})
+            economy = final.get("economy", {})
+            episode = {
+                "result": final.get("result", "ongoing"),
                 "ticks": final.get("tick", 0),
-                "kills_cost": mil.get("kills_cost", 0),
-                "deaths_cost": mil.get("deaths_cost", 0),
-                "kd_ratio": round(mil.get("kills_cost", 0) / max(mil.get("deaths_cost", 1), 1), 2),
-                "assets_value": mil.get("assets_value", 0),
-                "explored_percent": final.get("explored_percent", 0),
-                "reward_vector": final.get("reward_vector", {}),
-                "replay_path": replay.get("path", ""),
-                "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "faction": final.get("faction", "unknown"),
+                "opponent": MEMORY_OPPONENT,
+                "stats": {
+                    "units_killed": military.get("units_killed", 0),
+                    "units_lost": military.get("units_lost", 0),
+                    "kills_cost": military.get("kills_cost", 0),
+                    "deaths_cost": military.get("deaths_cost", 0),
+                    "buildings_killed": military.get("buildings_killed", 0),
+                    "buildings_lost": military.get("buildings_lost", 0),
+                    "army_value": military.get("army_value", 0),
+                    "cash_remaining": economy.get("cash", 0),
+                },
             }
-            # Include HF token for verified bench submissions (not saved locally)
-            hf_token = config.agent.hf_token
-            if hf_token:
-                sub["hf_token"] = hf_token
-            export_dir = Path.home() / ".openra-rl" / "bench-exports"
-            export_dir.mkdir(parents=True, exist_ok=True)
-            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            slug = resolved_name.replace("/", "_")[:40]
-            export_path = export_dir / f"bench-{slug}-{ts}.json"
-            export_path.write_text(json.dumps(sub, indent=2))
-            bench_export_path = str(export_path)
-            print(f"Bench export: {export_path}")
-
-            # Upload to bench — prompt user after each game (issue #34)
-            bench_url = config.agent.bench_url
-            bench_mode = config.agent.bench_upload  # True / False / "ask"
-            if bench_url and bench_mode is not False:
-                if not should_upload:
-                    print(f"Skipping bench upload: {skip_reason}")
-                else:
-                    do_upload = False
-                    if bench_mode == "ask" or bench_mode is True:
-                        try:
-                            answer = input("  Upload to leaderboard? [y/N] ").strip().lower()
-                            do_upload = answer in ("y", "yes")
-                        except (EOFError, KeyboardInterrupt):
-                            do_upload = False
-                    if do_upload:
-                        try:
-                            from openra_env.bench_submit import gradio_submit
-                            msg = gradio_submit(bench_url, sub, replay_path=replay.get("path", ""))
-                            print(f"Uploaded to bench: {msg}")
-                        except Exception as e:
-                            print(f"  (bench upload failed: {e})")
-                    else:
-                        print("  Skipped bench upload.")
-        except Exception as e:
-            print(f"  (bench export failed: {e})")
-
-        # Save a richer local run artifact for replay comparison / preference collection
-        try:
-            from pathlib import Path
-
-            image_version = ""
-            try:
-                from openra_env.cli.docker_manager import LOCAL_REPLAY_DIR, get_running_image_tag
-
-                image_version = get_running_image_tag() or ""
-                local_replay_candidate = LOCAL_REPLAY_DIR / replay_filename if replay_filename else None
-                local_replay_path = (
-                    str(local_replay_candidate)
-                    if local_replay_candidate is not None and local_replay_candidate.exists()
-                    else ""
-                )
-            except Exception:
-                local_replay_path = ""
-
-            summary = {
-                "result": final.get("result", ""),
-                "ticks": final.get("tick", 0),
-                "kills_cost": mil.get("kills_cost", 0),
-                "deaths_cost": mil.get("deaths_cost", 0),
-                "assets_value": mil.get("assets_value", 0),
-                "explored_percent": final.get("explored_percent", 0),
-                "reward_vector": final.get("reward_vector", {}),
-                "tool_calls": total_tool_calls,
-                "api_calls": total_api_calls,
-                "duration_s": round(elapsed, 2),
-            }
-            start_state = {
-                "map": match_map_name,
-                "seed": getattr(config.game, "seed", None),
-                "class": getattr(config.game, "mod", ""),
-                "mod": getattr(config.game, "mod", ""),
-                "opponent": config.opponent.bot_type,
-                "ai_slot": getattr(config.opponent, "ai_slot", ""),
-                "faction": final.get("faction", "") or state.get("faction", ""),
-                "engine_version": image_version,
-                "planning_enabled": bool(planning_status.get("planning_enabled", True)),
-            }
-            run_artifact = {
-                "schema_version": 1,
-                "run_id": run_id,
-                "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "agent": {
-                    "name": resolved_name,
-                    "type": config.agent.agent_type or "LLM",
-                    "model": llm_config.model,
-                    "base_url": llm_config.base_url,
-                },
-                "match": {
-                    "map_name": match_map_name,
-                    "opponent": config.opponent.bot_type,
-                    "faction": final.get("faction", "") or state.get("faction", ""),
-                    "planning_enabled": bool(planning_status.get("planning_enabled", True)),
-                },
-                "planning": {
-                    "strategy": planning_strategy,
-                },
-                "replay": {
-                    "path": replay.get("path", ""),
-                    "filename": replay_filename,
-                    "local_path": local_replay_path,
-                },
-                "engine": {
-                    "image_version": image_version,
-                },
-                "start_state": start_state,
-                "summary": summary,
-                "events": event_tracker.summary() if event_tracker else [],
-                "messages": trace_messages,
-                "bench_export_path": bench_export_path,
-                "config": sanitize_config_snapshot(config),
-            }
-            saved_run = save_run_artifact(run_artifact)
-            print(f"Run artifact: {saved_run['path']}")
-        except Exception as e:
-            print(f"  (run artifact export failed: {e})")
+            reflection_prompt = build_reflection_prompt(**episode, planning_strategy=planning_strategy, event_timeline=event_tracker.format_timeline())
+            print("Generating post-game reflection...")
+            reflection_response = await chat_completion([{"role": "system", "content": REFLECTION_SYSTEM_PROMPT}, {"role": "user", "content": reflection_prompt}], [], llm_config)
+            if reflection_response:
+                reflection, lessons = parse_reflection_response(reflection_response["choices"][0]["message"].get("content", ""))
+                memory.add_episode(**episode, reflection=reflection, lessons=lessons, events=event_tracker.summary())
+                memory.save()
+                print(f"Memory saved: episode #{memory.episode_count} ({episode['result']})")
+                if reflection:
+                    print(f"  Reflection: {reflection[:150]}")
+                for index, lesson in enumerate(lessons, 1):
+                    print(f"  Lesson {index}: {lesson}")
+            else:
+                memory.add_episode(**episode, reflection="(reflection unavailable)", lessons=[], events=event_tracker.summary())
+                memory.save()
+                print(f"Memory saved: episode #{memory.episode_count} (no reflection)")
+        except Exception as error:
+            print(f"  [Memory] Reflection failed: {error}")
 
         print("=" * 70)
