@@ -2,13 +2,19 @@
 
 import asyncio
 import json
+import socket
 import sys
 from unittest.mock import patch
 
+import pytest
+
+from openra_env.bots.llm import debug_hub as llm_debug_hub
 from openra_env.bots.llm.agent import _trace_message
 
 from openra_env.bots.llm.telemetry import DebugTelemetry, TelemetryTrace
 from openra_env.bots.llm.debug_hub import DebugHub
+from openra_env.local import debug_hub as host_debug_hub
+from openra_env.local.debug_telemetry import DebugTelemetry as HostDebugTelemetry
 
 
 def test_every_trace_entry_is_published_with_the_bot_identity(tmp_path):
@@ -76,3 +82,38 @@ def test_the_llm_bot_launches_its_own_debug_window_process():
         DebugTelemetry.ensure_hub(4321)
 
     assert popen.call_args.args[0] == [sys.executable, "-m", "openra_env.bots.llm.debug_window", "--game-pid", "4321"]
+
+
+def test_the_framework_launches_its_own_debug_window_process_from_host_code():
+    # Requirement: observation bots get the debug window from the framework's own copy (python -m from host code, never a plugin folder), following the game's process.
+    with patch.object(HostDebugTelemetry, "hub_running", return_value=False), patch("openra_env.local.debug_telemetry.subprocess.Popen") as popen:
+        HostDebugTelemetry.ensure_hub(4321)
+
+    assert popen.call_args.args[0] == [sys.executable, "-m", "openra_env.local.debug_window", "--game-pid", "4321"]
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+@pytest.mark.parametrize("first, second", [(host_debug_hub, llm_debug_hub), (llm_debug_hub, host_debug_hub)])
+def test_one_window_shows_llm_and_framework_bots_whichever_copy_started_first(first, second, tmp_path):
+    # Requirement: the LLM plugin and the framework each carry a copy of the window on the same port; whichever starts first shows both kinds of bot,
+    # and the other copy cannot start a second window on that port.
+    assert host_debug_hub.HUB_URL == llm_debug_hub.HUB_URL
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    hub = first.DebugHub(game_pid=1)
+    with patch.object(host_debug_hub, "HUB_PORT", port), patch.object(llm_debug_hub, "HUB_PORT", port), \
+            patch("openra_env.local.debug_telemetry.HUB_URL", url), patch("openra_env.bots.llm.telemetry.HUB_URL", url), \
+            patch("openra_env.local.debug_telemetry.DEBUG_LOG_DIR", tmp_path), patch("openra_env.bots.llm.telemetry.DEBUG_LOG_DIR", tmp_path):
+        server = first.HubServer(hub.create_app())
+        server.start()
+        try:
+            HostDebugTelemetry("dan1", "Dan Bot").status("DanBot playing")
+            DebugTelemetry("llm1", "LLM (test-model)").status("Agent starting")
+            with pytest.raises(OSError):
+                second.HubServer(second.DebugHub(game_pid=1).create_app()).start()
+        finally:
+            server.close()
+
+    assert [(event["session"], event["bot"], event["entry"]["content"]) for event in hub.events] == [("dan1", "Dan Bot", "DanBot playing"), ("llm1", "LLM (test-model)", "Agent starting")]

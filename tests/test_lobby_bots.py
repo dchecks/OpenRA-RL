@@ -2,18 +2,23 @@
 
 import ast
 import asyncio
+import json
+import os
+import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from openra_env import dev
 from openra_env.bots import BOTS_DIR, LOBBY_BOTS, lobby_bot_classes, lobby_fluent, lobby_rules_yaml
-from openra_env.bots.base import LobbyBot, ObservationBot
+from openra_env.bots.base import DEBUG_STATE_STEPS, LobbyBot, ObservationBot
 from openra_env.bots.infantry_push.infantry_push import ScriptedBot
 from openra_env.bots.llm.llm import LLMBot
 from openra_env.bots.mcp_bot.mcp_bot import MCPBot
 from openra_env.generated import rl_bridge_pb2
-from openra_env.models import OpenRAAction
+from openra_env.cli.commands import cmd_attach, serve_and_play
+from openra_env.models import ActionType, BuildingInfoModel, CommandModel, EconomyInfo, MapInfoModel, OpenRAAction, OpenRAObservation, UnitInfoModel
 from openra_env.server.attached_environment import AttachedOpenRAEnvironment
 from tests.conftest import get_tool_fn, get_tool_names
 
@@ -34,6 +39,24 @@ class CountingBot(ObservationBot):
 
 def _result(done):
     return MagicMock(done=done, observation=MagicMock(tick=0, result="win" if done else ""))
+
+
+class TrainingBot(ObservationBot):
+
+    @classmethod
+    def lobby_name(cls) -> str:
+        return "Training"
+
+    def decide(self, obs: OpenRAObservation) -> OpenRAAction:
+        if obs.tick == 3:
+            return OpenRAAction(commands=[CommandModel(action=ActionType.TRAIN, item_type="e1")])
+        return OpenRAAction(commands=[CommandModel(action=ActionType.NO_OP)])
+
+
+def _observed(tick: int, result: str = "") -> MagicMock:
+    obs = OpenRAObservation(tick=tick, result=result, economy=EconomyInfo(cash=500), units=[UnitInfoModel(actor_id=1, type="e1")],
+                            buildings=[BuildingInfoModel(actor_id=2, type="fact")], map_info=MapInfoModel(map_name="Mass Confliction"))
+    return MagicMock(done=bool(result), observation=obs)
 
 
 def test_bots_register_themselves_by_their_lobby_type():
@@ -81,12 +104,79 @@ async def test_observation_bot_steps_with_its_decisions_until_done():
     client.__aexit__ = AsyncMock(return_value=False)
     bot = CountingBot()
 
-    with patch("openra_env.bots.base.OpenRAEnv", return_value=client):
+    with patch("openra_env.bots.base.OpenRAEnv", return_value=client), patch("openra_env.bots.base.DebugTelemetry"):
         await bot.play("http://127.0.0.1:1", "test-session")
 
     env.reset.assert_awaited_once()
     assert env.step.await_count == 3
     assert bot.decisions == 3
+
+
+@pytest.mark.asyncio
+async def test_observation_bot_shows_its_start_state_and_result_in_the_debug_window():
+    # Requirement: every observation bot opens (or joins) the debug window following the game's pid, posts a status when the game starts,
+    # a state line every DEBUG_STATE_STEPS steps (tick, economy, unit and building counts, the commands decided since the last line, no-ops left out)
+    # and the result when the game is over.
+    env = MagicMock()
+    env.reset = AsyncMock(return_value=_observed(0))
+    env.step = AsyncMock(side_effect=[_observed(tick) for tick in range(1, DEBUG_STATE_STEPS + 1)] + [_observed(DEBUG_STATE_STEPS + 1, result="win")])
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=env)
+    client.__aexit__ = AsyncMock(return_value=False)
+    bot = TrainingBot()
+    bot.game_pid = 4321
+
+    with patch("openra_env.bots.base.OpenRAEnv", return_value=client), patch("openra_env.bots.base.DebugTelemetry") as telemetry_class:
+        await bot.play("http://127.0.0.1:1", "test-session")
+
+    telemetry_class.ensure_hub.assert_called_once_with(4321)
+    telemetry_class.assert_called_once_with("test-session", "Training")
+    telemetry = telemetry_class.return_value
+    statuses = [call.args[0] for call in telemetry.status.call_args_list]
+    assert statuses[0].startswith("TrainingBot playing map='Mass Confliction'")
+    assert statuses[-1] == f"Game over result='win' steps={DEBUG_STATE_STEPS + 1} tick={DEBUG_STATE_STEPS + 1}"
+    entries = [call.args[0] for call in telemetry.publish.call_args_list]
+    assert [(entry["role"], entry["phase"], entry["turn"]) for entry in entries] == [("tool", "gameplay", DEBUG_STATE_STEPS)]
+    state = json.loads(entries[0]["content"])
+    assert (state["tick"], state["economy"]["cash"], state["own_units"], state["own_buildings"]) == (DEBUG_STATE_STEPS, 500, 1, 1)
+    assert state["commands"] == [{"action": "train", "item_type": "e1"}]
+
+
+class GamePidBot(LobbyBot):
+    played_with_game_pid = None
+
+    @classmethod
+    def lobby_name(cls) -> str:
+        return "Game pid"
+
+    async def play(self, server_url: str, session_id: str):
+        GamePidBot.played_with_game_pid = self.game_pid
+
+
+def test_serve_and_play_tells_the_bot_which_process_is_the_game():
+    # Requirement: the host hands the bot the game's pid without changing play(server_url, session_id), so its debug window closes with that game.
+    with patch.dict("openra_env.bots.LOBBY_BOTS", {"game-pid-bot": GamePidBot}), patch("openenv.core.env_server.create_app"), \
+            patch("openra_env.local.background_app.start_background_app"):
+        serve_and_play("game-pid-bot", "test-session", 4321)
+
+    assert GamePidBot.played_with_game_pid == 4321
+
+
+def test_lobby_attach_follows_the_game_that_spawned_it():
+    # Requirement: in a lobby game the engine spawns the attach process, so the game to follow is the attach process's parent.
+    with patch("openra_env.cli.commands.configure_bot_logging"), patch("threading.Thread"), patch("openra_env.cli.commands.serve_and_play") as serve:
+        cmd_attach("scripted-agent", "abc123")
+
+    serve.assert_called_once_with("scripted-agent", "abc123", os.getppid())
+
+
+def test_dev_run_follows_the_game_it_started():
+    # Requirement: the dev run starts the game itself (its parent is the IDE), so the bot follows the pid of the game it started.
+    with patch.object(sys, "argv", ["dev", "scripted-agent"]), patch("openra_env.dev.configure_bot_logging"), patch("openra_env.dev.cmd_sync_bots"), \
+            patch("openra_env.dev.start_game", return_value=MagicMock(pid=4321)), patch("openra_env.dev.watch_game"), patch("openra_env.dev.serve_and_play") as serve:
+        dev.main()
+
+    serve.assert_called_once_with("scripted-agent", "", 4321)
 
 
 @pytest.mark.asyncio

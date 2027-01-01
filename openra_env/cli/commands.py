@@ -200,10 +200,10 @@ def cmd_attach(bot_type: str, session_id: str):
         os._exit(0)
 
     threading.Thread(target=exit_when_game_closes, daemon=True).start()
-    serve_and_play(bot_type, session_id)
+    serve_and_play(bot_type, session_id, os.getppid())
 
 
-def serve_and_play(bot_type: str, session_id: str):
+def serve_and_play(bot_type: str, session_id: str, game_pid: int):
     import asyncio
     import logging
     import socket
@@ -227,9 +227,11 @@ def serve_and_play(bot_type: str, session_id: str):
 
     app = create_app(lambda: AttachedOpenRAEnvironment(session_id), OpenRAAction, OpenRAObservation, env_name="openra_env", max_concurrent_envs=1)
     server = start_background_app(app, "127.0.0.1", port, "/health")
-    log.info(f"{session_id}: Attaching bot={bot_class.__name__} type={bot_type} via {server.base_url}")
+    bot = bot_class()
+    bot.game_pid = game_pid
+    log.info(f"{session_id}: Attaching bot={bot_class.__name__} type={bot_type} via {server.base_url} game_pid={game_pid}")
     try:
-        asyncio.run(bot_class().play(server.base_url, session_id))
+        asyncio.run(bot.play(server.base_url, session_id))
     finally:
         server.close()
     log.info(f"{session_id}: Bot finished bot={bot_class.__name__}")

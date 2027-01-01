@@ -46,7 +46,7 @@ def main():
     cmd_sync_bots(str(ENGINE_DIR))
     game = start_game(args.bot_type)
     watchdog = watch_game(game)
-    serve_and_play(args.bot_type, "")
+    serve_and_play(args.bot_type, "", game.pid)
     logger.info(f"Bot finished; the run ends when the game closes watchdog={watchdog.pid}")
     game.wait()
 
