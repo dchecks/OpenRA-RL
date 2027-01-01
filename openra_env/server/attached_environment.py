@@ -1,5 +1,6 @@
 import logging
 
+from openra_env.config import ToolsConfig, load_config
 from openra_env.game_data import get_faction_info
 from openra_env.models import ActionType, CommandModel
 from openra_env.naming import describe
@@ -18,7 +19,7 @@ BRIEFING_RESOURCE_PATCHES = 3
 class AttachedOpenRAEnvironment(OpenRAEnvironment):
 
     def __init__(self, session_id: str):
-        super().__init__(bot_type="human")
+        super().__init__(config=load_config(opponent={"bot_type": "human"}, tools={"disabled": [*ToolsConfig().disabled, "surrender"]}))
         self._session_id = session_id
 
     def _start_game(self) -> bool:

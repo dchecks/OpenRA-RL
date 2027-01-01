@@ -176,3 +176,15 @@ def test_real_water_makes_the_map_naval(MockBridge, MockProcess):
 
     assert analysis["has_water"] is True
     assert analysis["map_type"] == "island/naval"
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_lobby_bots_are_never_offered_surrender(MockBridge, MockProcess):
+    # Requirement: an LLM bot in a lobby game plays to the end; it must not be able to surrender.
+    from tests.conftest import get_tool_names
+
+    env = AttachedOpenRAEnvironment("abc123")
+
+    assert "surrender" not in get_tool_names(env.mcp_server)
+    assert "advance" in get_tool_names(env.mcp_server)
