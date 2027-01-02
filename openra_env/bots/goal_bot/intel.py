@@ -1,6 +1,8 @@
 import logging
+from collections import deque
 
 from openra_env.bots.goal_bot.map_view import MapView, OrePatch, distance
+from openra_env.bots.goal_bot.pacer import TICKS_PER_MINUTE
 from openra_env.models import BuildingInfoModel, OpenRAObservation
 
 logger = logging.getLogger(__name__)
@@ -18,6 +20,7 @@ class Intel:
         self.enemy_buildings: dict[int, BuildingInfoModel] = {}
         self.enemy_bases: dict[str, tuple[int, int]] = {}
         self.view: MapView | None = None
+        self.earnings: deque[tuple[int, int]] = deque()
 
     def survey(self, obs: OpenRAObservation):
         starts = [(unit.cell_x, unit.cell_y) for unit in obs.units if unit.type in START_TYPES] + [(building.cell_x, building.cell_y) for building in obs.buildings if building.type in START_TYPES]
@@ -43,6 +46,15 @@ class Intel:
             building = self.enemy_buildings.pop(actor_id)
             logger.info(f"{actor_id}: Enemy {building.type} gone owner={building.owner} at={(building.cell_x, building.cell_y)} tick={obs.tick}")
         self.enemy_buildings.update(seen)
+        self.earnings.append((obs.tick, obs.economy.earned))
+        while len(self.earnings) > 1 and self.earnings[1][0] <= obs.tick - TICKS_PER_MINUTE:
+            self.earnings.popleft()
+
+    def income_per_minute(self) -> int | None:
+        (first_tick, first_earned), (last_tick, last_earned) = self.earnings[0], self.earnings[-1]
+        if last_tick - first_tick < TICKS_PER_MINUTE:
+            return None
+        return round((last_earned - first_earned) * TICKS_PER_MINUTE / (last_tick - first_tick))
 
     def enemies_located(self) -> bool:
         return self.enemy_players <= self.enemy_bases.keys()

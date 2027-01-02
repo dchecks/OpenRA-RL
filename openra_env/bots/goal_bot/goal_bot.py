@@ -37,6 +37,8 @@ class GoalBot(ObservationBot):
 
     def decide(self, obs: OpenRAObservation) -> OpenRAAction:
         self.intel.update(obs)
+        for goal in self.goals:
+            goal.observe(obs)
         self.track_achieved(obs)
         active = [goal for goal in self.goals if goal.name not in self.achieved and goal.ready(obs)]
         self.muster(obs, active)

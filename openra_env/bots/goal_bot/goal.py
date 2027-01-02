@@ -34,6 +34,9 @@ class Goal(ABC):
     def ready(self, obs: OpenRAObservation) -> bool:
         return self.after is None or self.after.achieved(obs)
 
+    def observe(self, obs: OpenRAObservation):
+        pass
+
     def squads(self) -> list[Squad]:
         return []
 

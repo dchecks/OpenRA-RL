@@ -1,4 +1,5 @@
 ORDER_LATENCY_TICKS = 25
+TICKS_PER_MINUTE = 1500
 
 
 class Pacer:

@@ -1,0 +1,85 @@
+from openra_env.bots.goal_bot.capacity import Capacity
+from openra_env.bots.goal_bot.economy import Economy
+from openra_env.bots.goal_bot.goal_bot import GoalBot
+from openra_env.bots.goal_bot.intel import Intel
+from openra_env.bots.goal_bot.items import BARRACKS, RIFLEMAN
+from openra_env.bots.goal_bot.pacer import TICKS_PER_MINUTE
+from openra_env.bots.goal_bot.power import Power
+from openra_env.models import ActionType, CommandModel, EconomyInfo, OpenRAObservation, ProductionInfoModel
+from tests.test_goal_bot import ALLIED_BASE, build, harvesters, observed
+
+
+def powered(provided: int, drained: int, production: tuple[ProductionInfoModel, ...] = ()) -> OpenRAObservation:
+    return observed(buildings=("fact", "powr", "proc"), production=production).model_copy(update={"economy": EconomyInfo(power_provided=provided, power_drained=drained)})
+
+
+def earning(tick: int, earned: int, buildings: tuple[str, ...] = ("fact", "powr", "proc"), harvester_count: int = 2) -> OpenRAObservation:
+    return observed(tick=tick, buildings=buildings, units=harvesters(harvester_count), available=ALLIED_BASE + ["harv"]).model_copy(update={"economy": EconomyInfo(earned=earned)})
+
+
+def test_power_adds_a_plant_whenever_the_surplus_drops_below_its_margin():
+    # Requirement: the power goal keeps power provided minus drained at or above its margin, building one power plant at a time until it is.
+    bot = GoalBot()
+    bot.goals = [Power("power", 30)]
+    queued = ProductionInfoModel(queue_type="Building", item="powr", progress=0.2, remaining_ticks=300)
+
+    assert bot.decide(powered(100, 80)).commands == [build("powr")]
+    assert bot.decide(powered(100, 60).model_copy(update={"tick": 200})).commands == []
+    assert bot.decide(powered(100, 90, production=(queued,)).model_copy(update={"tick": 300})).commands == []
+
+
+def test_income_is_measured_over_the_last_game_minute_of_earnings():
+    # Requirement: income per minute comes from the credits earned over the last game minute, and is unknown until a full minute has been seen.
+    intel = Intel()
+    intel.update(earning(0, 0))
+    intel.update(earning(TICKS_PER_MINUTE // 2, 400))
+    assert intel.income_per_minute() is None
+    intel.update(earning(TICKS_PER_MINUTE, 1000))
+    intel.update(earning(TICKS_PER_MINUTE * 2, 1600))
+
+    assert intel.income_per_minute() == 600
+
+
+def test_economy_keeps_two_harvesters_per_refinery_and_adds_a_refinery_while_income_falls_short():
+    # Requirement: the economy goal keeps two harvesters per refinery; with those running and a full minute's income below its target, it builds another refinery.
+    bot = GoalBot()
+    bot.goals = [Economy("economy", 1500, bot.intel)]
+
+    assert bot.decide(earning(0, 0, harvester_count=1)).commands == [CommandModel(action=ActionType.TRAIN, item_type="harv")]
+    bot.decide(earning(TICKS_PER_MINUTE, 600))
+    assert bot.decide(earning(TICKS_PER_MINUTE * 2, 1200)).commands == [build("proc")]
+
+
+def test_economy_waits_a_minute_after_a_new_refinery_before_judging_income_again():
+    # Requirement: after a refinery is added the economy goal measures a fresh minute of income before it considers another, so it doesn't overbuild on old numbers.
+    bot = GoalBot()
+    bot.goals = [Economy("economy", 5000, bot.intel)]
+    two_refineries = ("fact", "powr", "proc", "proc")
+    bot.decide(earning(0, 0))
+
+    assert bot.decide(earning(TICKS_PER_MINUTE, 500, buildings=two_refineries, harvester_count=4)).commands == []
+    assert bot.decide(earning(TICKS_PER_MINUTE * 2, 1500, buildings=two_refineries, harvester_count=4)).commands == [build("proc")]
+
+
+def test_economy_is_achieved_when_a_full_minute_of_income_meets_its_target():
+    # Requirement: the economy goal is achieved once the measured income per minute reaches its target.
+    bot = GoalBot()
+    economy = Economy("economy", 1000, bot.intel)
+    bot.goals = [economy]
+    bot.decide(earning(0, 0))
+    bot.decide(earning(TICKS_PER_MINUTE, 1200))
+
+    assert "economy" in bot.achieved
+
+
+def test_capacity_sizes_its_producers_from_the_measured_build_time():
+    # Requirement: capacity for N units a minute needs enough producers to build them, worked out from the unit's build time as measured in production;
+    # until it has been measured one producer is wanted.
+    bot = GoalBot()
+    capacity = Capacity("infantry_capacity", BARRACKS, RIFLEMAN, 30)
+    bot.goals = [capacity]
+    training = ProductionInfoModel(queue_type="Infantry", item="e1", progress=0.5, remaining_ticks=60)
+
+    assert bot.decide(observed(buildings=("fact", "powr"))).commands == [build("tent")]
+    assert bot.decide(observed(tick=200, buildings=("fact", "powr", "tent"), production=(training,))).commands == [build("tent")]
+    assert (capacity.build_ticks, capacity.producers_needed()) == (120, 3)

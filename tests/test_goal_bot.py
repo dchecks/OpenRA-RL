@@ -83,11 +83,11 @@ def test_goal_bot_registers_as_a_lobby_bot():
 
 async def test_goals_come_from_the_planner_while_the_game_is_held():
     # Requirement: the bot starts with no goals and orders nothing; its planner sets the goals in prepare(), before play starts,
-    # with the scripted planner giving base, economy, expansion, scout, ore guard and war factory strike in that priority.
+    # with the scripted planner giving base, power, economy, scout, ore guard, infantry capacity and war factory strike in that priority.
     bot = GoalBot()
 
     assert bot.decide(observed()).commands == []
-    assert [goal.name for goal in (await planned()).goals] == ["base", "economy", "expansion", "scout", "guard_ore", "strike_war_factory"]
+    assert [goal.name for goal in (await planned()).goals] == ["base", "power", "economy", "scout", "guard_ore", "infantry_capacity", "strike_war_factory"]
 
 
 async def test_the_bot_plays_whatever_goals_its_planner_gives():
@@ -153,25 +153,15 @@ async def test_riflemen_wait_for_a_barracks_then_train_alongside_the_base():
     assert (await planned()).decide(observed(buildings=("fact", "powr", "proc", "tent"), available=ALLIED_BASE + ["e1"])).commands == [build("weap"), train("e1")]
 
 
-async def test_economy_adds_harvesters_once_buildable_and_expands_once_the_base_stands():
-    # Requirement: the economy goal trains harvesters once the war factory makes them buildable; only after the base goal is achieved does it build
-    # a second power plant and then a second refinery, so the extra refinery's drain (110 against one plant's 100) never leaves the base on low power.
-    almost_base = observed(buildings=("fact", "powr", "proc", "tent"), units=harvesters(1), available=ALLIED_BASE + ["harv"])
-    full_base = observed(buildings=FULL_BASE, units=harvesters(1), available=ALLIED_BASE + ["harv"])
-    second_plant = observed(buildings=FULL_BASE + ("powr",), units=harvesters(4), available=ALLIED_BASE + ["harv"])
-
-    assert (await planned()).decide(almost_base).commands == [build("weap"), train("harv")]
-    assert (await planned()).decide(full_base).commands == [train("harv"), build("powr")]
-    assert (await planned()).decide(second_plant).commands == [build("proc")]
-
-
 async def test_a_met_goal_orders_nothing_and_a_lost_building_reopens_it():
     # Requirement: goals describe the state to keep; with everything standing nothing is ordered, and a destroyed building is built again.
-    everything = observed(buildings=FULL_BASE + ("powr", "proc"), units=harvesters(4))
+    bot = GoalBot()
+    bot.goals = [BuildOrder("base", [Want(POWER_PLANT)])]
+    everything = observed(buildings=FULL_BASE)
     lost_power = everything.model_copy(update={"buildings": [building for building in everything.buildings if building.type != "powr"]})
 
-    assert (await planned()).decide(everything).commands == []
-    assert (await planned()).decide(lost_power).commands == [build("powr")]
+    assert bot.decide(everything).commands == []
+    assert bot.decide(lost_power).commands == [build("powr")]
 
 
 def test_the_map_view_reads_ore_and_fog_and_groups_ore_into_patches():
