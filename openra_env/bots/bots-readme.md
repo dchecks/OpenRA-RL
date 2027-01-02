@@ -26,7 +26,7 @@ Every bot is a plugin: a folder under `openra_env/bots/` that the host finds on 
 
 - The debug window opens alongside the game and shows the path of the bot's full log. Every 25 steps an `ObservationBot` publishes `debug_state(obs, commands)`; override that classmethod to show more.
 - If `decide()` raises, the bot sends no commands until you change its code.
-- Saving any `.py` file in the bot's folder reloads the folder's modules mid-game and swaps in the new bot class; attributes on the bot keep their values. Objects the bot made earlier (Goal Bot's goals and items, for example) keep their old code until the next game.
+- Saving any `.py` file in the bot's folder reloads the folder's modules mid-game and swaps in the new bot class; attributes on the bot keep their values. Objects the bot made earlier (Goal Bot's goals and items, for example) keep their old code until the next game, and an attribute the new `__init__` adds doesn't exist on the running bot, so code that reads one fails until the next game.
 
 ## Two things every bot runs into
 
