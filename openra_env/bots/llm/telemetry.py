@@ -13,6 +13,7 @@ from openra_env.bots.llm.debug_hub import HUB_URL
 logger = logging.getLogger(__name__)
 
 DEBUG_LOG_DIR = Path.home() / ".openra-rl" / "debug-logs"
+DEBUG_WINDOW_LOG = "debug-window.log"
 DEBUG_WINDOW_MODULE = "openra_env.bots.llm.debug_window"
 
 
@@ -41,7 +42,9 @@ class DebugTelemetry:
             httpx.post(f"{HUB_URL}/watch", json={"game_pid": game_pid}, timeout=1)
             return
         logger.info(f"Starting debug window {DEBUG_WINDOW_MODULE} game_pid={game_pid}")
-        subprocess.Popen([sys.executable, "-m", DEBUG_WINDOW_MODULE, "--game-pid", str(game_pid)], stdin=subprocess.DEVNULL, start_new_session=True)
+        DEBUG_LOG_DIR.mkdir(parents=True, exist_ok=True)
+        with (DEBUG_LOG_DIR / DEBUG_WINDOW_LOG).open("a", encoding="utf-8") as window_log:
+            subprocess.Popen([sys.executable, "-m", DEBUG_WINDOW_MODULE, "--game-pid", str(game_pid)], stdin=subprocess.DEVNULL, stdout=window_log, stderr=subprocess.STDOUT, start_new_session=True)
 
     def publish(self, entry: dict):
         event = {"session": self.session_id, "bot": self.bot_name, "time": datetime.now(timezone.utc).isoformat(), "entry": entry}

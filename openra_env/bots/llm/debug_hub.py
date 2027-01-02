@@ -16,6 +16,7 @@ HUB_PORT = 8765
 HUB_URL = f"http://{HUB_HOST}:{HUB_PORT}"
 WINDOW_TITLE = "OpenRA-RL bot debug"
 GAME_WATCH_INTERVAL_S = 2
+WINDOW_CLOSE_GRACE_S = 5
 HUB_STARTUP_TIMEOUT_S = 15
 
 
@@ -128,7 +129,13 @@ def run_debug_window(game_pid: int):
         while not hub.should_close():
             time.sleep(GAME_WATCH_INTERVAL_S)
         logger.info(f"Game process {hub.game_pid} exited, closing debug window events={len(hub.events)}")
-        window.close()
+        try:
+            window.close()
+            time.sleep(WINDOW_CLOSE_GRACE_S)
+        except Exception:
+            logger.exception("Closing the debug window failed")
+        logger.info(f"Debug window exiting after game {hub.game_pid} exited")
+        os._exit(0)
 
     threading.Thread(target=close_when_game_exits, daemon=True).start()
     window.run()

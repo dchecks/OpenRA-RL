@@ -1,10 +1,11 @@
 import argparse
 import logging
+import os
 import sys
 import threading
 import time
 
-from openra_env.local.debug_hub import GAME_WATCH_INTERVAL_S, HUB_URL, WINDOW_TITLE, DebugHub, HubServer
+from openra_env.local.debug_hub import GAME_WATCH_INTERVAL_S, HUB_URL, WINDOW_CLOSE_GRACE_S, WINDOW_TITLE, DebugHub, HubServer
 from openra_env.local.native_debug_window import NativeDebugWindow
 
 LOG_FORMAT = "%(asctime)s - %(levelname)-5s - %(name)-10.10s - %(message)s - (%(filename)s:%(lineno)s)"
@@ -24,7 +25,13 @@ def run_debug_window(game_pid: int):
         while not hub.should_close():
             time.sleep(GAME_WATCH_INTERVAL_S)
         logger.info(f"Game process {hub.game_pid} exited, closing debug window events={len(hub.events)}")
-        window.close()
+        try:
+            window.close()
+            time.sleep(WINDOW_CLOSE_GRACE_S)
+        except Exception:
+            logger.exception("Closing the debug window failed")
+        logger.info(f"Debug window exiting after game {hub.game_pid} exited")
+        os._exit(0)
 
     threading.Thread(target=close_when_game_exits, daemon=True).start()
     window.run()
