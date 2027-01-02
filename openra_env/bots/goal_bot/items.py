@@ -3,17 +3,17 @@ from abc import ABC, abstractmethod
 from openra_env.models import ActionType, CommandModel, OpenRAObservation, UnitInfoModel
 
 BUILDING_LANE = "Building"
+DEFENSE_LANE = "Defense"
 INFANTRY_LANE = "Infantry"
 VEHICLE_LANE = "Vehicle"
 DEPLOY_LANE = "Deploy"
 
 
 class Item(ABC):
-    lane = ""
-
-    def __init__(self, name: str, types: tuple[str, ...]):
+    def __init__(self, name: str, types: tuple[str, ...], lane: str):
         self.name = name
         self.types = types
+        self.lane = lane
 
     def queued(self, obs: OpenRAObservation) -> int:
         return sum(1 for entry in obs.production if entry.item in self.types)
@@ -43,7 +43,8 @@ class ProducedItem(Item):
 
 
 class Structure(ProducedItem):
-    lane = BUILDING_LANE
+    def __init__(self, name: str, types: tuple[str, ...], lane: str = BUILDING_LANE):
+        super().__init__(name, types, lane)
 
     def owned(self, obs: OpenRAObservation) -> int:
         return sum(1 for building in obs.buildings if building.type in self.types)
@@ -52,19 +53,13 @@ class Structure(ProducedItem):
 class Unit(ProducedItem):
     action = ActionType.TRAIN
 
-    def __init__(self, name: str, types: tuple[str, ...], lane: str):
-        super().__init__(name, types)
-        self.lane = lane
-
     def owned(self, obs: OpenRAObservation) -> int:
         return sum(1 for unit in obs.units if unit.type in self.types)
 
 
 class DeployedStructure(Structure):
-    lane = DEPLOY_LANE
-
     def __init__(self, name: str, types: tuple[str, ...], source: str):
-        super().__init__(name, types)
+        super().__init__(name, types, DEPLOY_LANE)
         self.source = source
 
     def available(self, obs: OpenRAObservation) -> bool:

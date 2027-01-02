@@ -8,7 +8,7 @@ from openra_env.bots.goal_bot.build_order import BuildOrder
 from openra_env.bots.goal_bot.goal import Goal, Want
 from openra_env.bots.goal_bot.goal_bot import ORDER_LATENCY_TICKS, GoalBot
 from openra_env.bots.goal_bot.intel import Intel
-from openra_env.bots.goal_bot.items import POWER_PLANT, RIFLEMAN
+from openra_env.bots.goal_bot.items import DEFENSE_LANE, POWER_PLANT, RIFLEMAN, Structure
 from openra_env.bots.goal_bot.map_view import MapView
 from openra_env.bots.goal_bot.planner import Planner
 from openra_env.models import ActionType, BuildingInfoModel, CommandModel, MapInfoModel, OpenRAObservation, ProductionInfoModel, UnitInfoModel
@@ -208,3 +208,15 @@ async def test_a_building_goes_on_the_cell_its_want_names():
     bot.decide(observed(tick=100))
 
     assert bot.decide(observed(tick=200, production=(finished,))).commands == [CommandModel(action=ActionType.PLACE_BUILDING, item_type="powr", target_x=50, target_y=52)]
+
+
+async def test_defences_build_in_their_own_lane_and_go_on_their_cell():
+    # Requirement: defences come from the engine's Defense queue, so they build alongside the base's buildings and are placed like them, on their want's cell.
+    bot = GoalBot()
+    pillbox = Structure("pillbox", ("pbox",), DEFENSE_LANE)
+    bot.goals = [BuildOrder("base", [Want(POWER_PLANT)]), BuildOrder("defence", [Want(pillbox, at=(30, 31))])]
+    finished = ProductionInfoModel(queue_type="Defense", item="pbox", progress=1.0, remaining_ticks=0)
+    power_plant = ProductionInfoModel(queue_type="Building", item="powr", progress=0.5, remaining_ticks=200)
+
+    assert bot.decide(observed(tick=100, available=ALLIED_BASE + ["pbox"])).commands == [build("powr"), build("pbox")]
+    assert bot.decide(observed(tick=200, production=(power_plant, finished))).commands == [CommandModel(action=ActionType.PLACE_BUILDING, item_type="pbox", target_x=30, target_y=31)]

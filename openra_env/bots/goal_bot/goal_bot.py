@@ -3,7 +3,7 @@ import logging
 from openra_env.bots.base import ObservationBot
 from openra_env.bots.goal_bot.goal import Goal, Want
 from openra_env.bots.goal_bot.intel import Intel
-from openra_env.bots.goal_bot.items import BUILDING_LANE
+from openra_env.bots.goal_bot.items import BUILDING_LANE, DEFENSE_LANE
 from openra_env.bots.goal_bot.planner import Planner, ScriptedPlanner
 from openra_env.models import ActionType, CommandModel, OpenRAAction, OpenRAObservation
 
@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 ORDER_LATENCY_TICKS = 25
 AUTO_PLACE = (0, 0)
+PLACEMENT_LANES = (BUILDING_LANE, DEFENSE_LANE)
 
 
 class GoalBot(ObservationBot):
@@ -59,21 +60,19 @@ class GoalBot(ObservationBot):
         self.achieved = achieved
 
     def place_finished(self, obs: OpenRAObservation) -> list[CommandModel]:
-        if obs.tick < self.holds.get(BUILDING_LANE, 0):
-            return []
         commands = []
         for entry in obs.production:
-            if entry.queue_type != BUILDING_LANE or entry.remaining_ticks != 0:
+            lane = entry.queue_type
+            if lane not in PLACEMENT_LANES or entry.remaining_ticks != 0 or obs.tick < self.holds.get(lane, 0):
                 continue
-            cell = self.placement_cell(entry.item)
-            logger.info(f"Placing {entry.item} at={cell} tick={obs.tick}")
+            cell = self.placement_cell(lane, entry.item)
+            logger.info(f"Placing {entry.item} lane={lane} at={cell} tick={obs.tick}")
             commands.append(CommandModel(action=ActionType.PLACE_BUILDING, item_type=entry.item, target_x=cell[0], target_y=cell[1]))
-        if commands:
-            self.hold(obs, BUILDING_LANE)
+            self.hold(obs, lane)
         return commands
 
-    def placement_cell(self, item: str) -> tuple[int, int]:
-        job = self.jobs.get(BUILDING_LANE)
+    def placement_cell(self, lane: str, item: str) -> tuple[int, int]:
+        job = self.jobs.get(lane)
         if job is None or job.at is None or item not in job.item.types:
             return AUTO_PLACE
         return job.at
