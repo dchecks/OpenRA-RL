@@ -58,6 +58,7 @@ class Balance:
     def __init__(self, intel: Intel, planned: tuple[Structure, ...]):
         self.intel = intel
         self.planned = planned
+        self.held: dict[str, int] = {}
 
     def our_side(self, obs: OpenRAObservation) -> Side:
         return SIDES[next((player.side for player in obs.players if player.relationship == SELF), UNKNOWN.name)]
@@ -88,6 +89,17 @@ class Balance:
         return {role: doctrine.get(role, 0) + COUNTER_WEIGHT * threat[role] / total for role in self.units(obs)}
 
     def seats(self, weights: dict[str, float], strength: int) -> dict[str, int]:
+        if not self.fits(self.held, weights, strength):
+            self.held = self.apportion(weights, strength)
+        return self.held
+
+    def fits(self, seats: dict[str, int], weights: dict[str, float], strength: int) -> bool:
+        total = sum(weights.values())
+        if not seats or total <= 0 or not seats.keys() <= weights.keys() or sum(seats.values()) != strength:
+            return False
+        return all(abs(seats.get(role, 0) - strength * weight / total) < 1 for role, weight in weights.items())
+
+    def apportion(self, weights: dict[str, float], strength: int) -> dict[str, int]:
         ranked = sorted((role for role, weight in weights.items() if weight > 0), key=lambda role: weights[role], reverse=True)
         total = sum(weights.values())
         seats = {role: 0 for role in ranked}

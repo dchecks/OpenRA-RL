@@ -82,6 +82,21 @@ def test_known_enemy_defences_bring_artillery():
     assert fielded(ALLIED, ALLIED, enemy_buildings=(pillbox(800), pillbox(801), pillbox(802)))["artillery"] >= 1
 
 
+def test_the_mix_holds_through_small_swings_in_what_has_been_seen():
+    # Requirement: the mix only changes when what has been seen moves some role a whole unit away from its share, so a sighting near a rounding boundary
+    # doesn't flip the squad back and forth; a decisive shift still changes it.
+    bot = guarded(8)
+    skirmish = (enemy(700, "heli"), enemy(701, "heli"), enemy(702, "mh60"), enemy(703, "mh60"), enemy(704, "e3"), enemy(705, "arty"), enemy(706, "arty"), enemy(707, "arty"),
+                enemy(708, "e1"), enemy(709, "e1"), enemy(710, "e1"), enemy(711, "e1"))
+    bot.decide(scene(SOVIET, ALLIED, available=SOVIET_ARMY, enemies=skirmish))
+    before = mix(bot)
+
+    bot.decide(scene(SOVIET, ALLIED, tick=200, available=SOVIET_ARMY, enemies=(enemy(712, "mh60"),)))
+    assert mix(bot) == before
+    bot.decide(scene(SOVIET, ALLIED, tick=300, available=SOVIET_ARMY, enemies=tuple(enemy(720 + index, "heli") for index in range(4))))
+    assert mix(bot)["flak_truck"] > before["flak_truck"]
+
+
 def test_small_armies_still_get_a_real_mix():
     # Requirement: a small squad is one each of its most needed roles rather than several of one unit.
     assert fielded(ALLIED, SOVIET, strength=3) == {"rocket_soldier": 1, "rifleman": 1, "battle_tank": 1}
