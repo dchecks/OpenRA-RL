@@ -4,7 +4,10 @@ import math
 from collections.abc import Callable
 
 from openra_env.bots.goal_bot.intel import Intel
-from openra_env.bots.goal_bot.items import AA_GUN, BARRACKS, CAMO_PILLBOX, CONSTRUCTION_YARD, FLAME_TOWER, ORE_REFINERY, PILLBOX, POWER_PLANT, RADAR_DOME, SAM_SITE, TECH_CENTER, TESLA_COIL, TURRET, WAR_FACTORY, Footprint, Refinery, Structure
+from openra_env.bots.goal_bot.items import (
+    AA_GUN, BARRACKS, CAMO_PILLBOX, CONSTRUCTION_YARD, FLAME_TOWER, ORE_REFINERY, PILLBOX, POWER_PLANT, RADAR_DOME, SAM_SITE, SERVICE_DEPOT, TECH_CENTER, TESLA_COIL, TURRET, WAR_FACTORY,
+    Footprint, Refinery, Structure,
+)
 from openra_env.bots.goal_bot.map_view import NEIGHBOURS, MapView, OrePatch, distance
 from openra_env.models import OpenRAObservation
 
@@ -19,6 +22,7 @@ ORE_REACH = 4
 ORE_MARGIN = 2
 ORE_CELLS_PER_REFINERY = 40
 REFINERY_PLOTS = 4
+NUKE_SPACING = 5
 STRAIGHT_COST = 100
 DIAGONAL_COST = 141
 CLEARANCE = ((0, 0),) + NEIGHBOURS
@@ -97,13 +101,15 @@ class BaseDesign:
         self.crowded: set[tuple[int, int]] = set()
         self.blocked: set[tuple[int, int]] = set()
         self.exits: list[tuple[int, int]] = []
+        self.centers: list[tuple[float, float]] = []
         self.reserve(CONSTRUCTION_YARD, self.yard)
         reached = self.reachable(self.blocked)
         self.exits += [approach.cell for approach in self.approaches if approach.cell in reached]
         self.plots = [site for site in (self.refinery_site(ORE_REFINERY) for _ in range(REFINERY_PLOTS)) if site is not None]
         self.rules: dict[Structure, Callable[[Structure], tuple[int, int] | None]] = {
-            POWER_PLANT: self.behind_site, RADAR_DOME: self.behind_site, TECH_CENTER: self.behind_site, ORE_REFINERY: self.refinery_plot, BARRACKS: self.front_site, WAR_FACTORY: self.front_site,
-            PILLBOX: self.approach_site, CAMO_PILLBOX: self.approach_site, TURRET: self.approach_site, FLAME_TOWER: self.approach_site, TESLA_COIL: self.approach_site, AA_GUN: self.core_site, SAM_SITE: self.core_site,
+            POWER_PLANT: self.behind_site, RADAR_DOME: self.behind_site, TECH_CENTER: self.behind_site, ORE_REFINERY: self.refinery_plot,
+            BARRACKS: self.front_site, WAR_FACTORY: self.front_site, SERVICE_DEPOT: self.front_site, AA_GUN: self.core_site, SAM_SITE: self.core_site,
+            PILLBOX: self.approach_site, CAMO_PILLBOX: self.approach_site, TURRET: self.approach_site, FLAME_TOWER: self.approach_site, TESLA_COIL: self.approach_site,
         }
         logger.info(f"Designed base home={self.home} yard={self.yard} front=({self.front[0]:.2f}, {self.front[1]:.2f}) behind=({self.behind[0]:.1f}, {self.behind[1]:.1f}) "
                     f"way_out=({self.way_out[0]:.1f}, {self.way_out[1]:.1f}) approaches={[(approach.cell, len(approach.routes)) for approach in self.approaches]} "
@@ -113,13 +119,13 @@ class BaseDesign:
         return self.rules.get(item, self.behind_site)(item)
 
     def behind_site(self, item: Structure) -> tuple[int, int] | None:
-        return self.nearest_site(item, self.behind, self.candidates(item.footprint, self.open_ground))
+        return self.spaced_site(item, self.behind)
 
     def front_site(self, item: Structure) -> tuple[int, int] | None:
-        return self.nearest_site(item, self.way_out, self.candidates(item.footprint, self.open_ground))
+        return self.spaced_site(item, self.way_out)
 
     def core_site(self, item: Structure) -> tuple[int, int] | None:
-        return self.nearest_site(item, self.home, self.candidates(item.footprint, self.open_ground))
+        return self.spaced_site(item, self.home)
 
     def approach_site(self, item: Structure) -> tuple[int, int] | None:
         if not self.approaches:
@@ -128,7 +134,8 @@ class BaseDesign:
         approach = self.approaches[self.defences % len(self.approaches)]
         self.defences += 1
         line = self.travel[approach.cell]
-        return self.nearest_site(item, approach.cell, [site for site in self.candidates(item.footprint, self.ground) if self.travel.get(site, math.inf) <= line])
+        sites = [site for site in self.candidates(item.footprint, self.ground) if self.travel.get(site, math.inf) <= line]
+        return self.pick(item, sites, lambda site: distance(self.center(item.footprint, site), approach.cell))
 
     def refinery_plot(self, item: Refinery) -> tuple[int, int] | None:
         if not self.plots:
@@ -142,7 +149,7 @@ class BaseDesign:
         docks = {site: (site[0] + item.dock[0], site[1] + item.dock[1]) for site in candidates}
         for patch in sorted(self.ore, key=lambda patch: self.claims[patch] >= self.capacity[patch]):
             steps = {site: min(max(abs(dock[0] - x), abs(dock[1] - y)) for x, y in self.ore[patch]) for site, dock in docks.items()}
-            site = self.pick(item, [site for site in candidates if steps[site] <= ORE_REACH], lambda site: (steps[site], distance(docks[site], self.home)))
+            site = self.pick(item, [site for site in candidates if steps[site] <= ORE_REACH], self.spaced(item.footprint, lambda site: (steps[site], distance(docks[site], self.home))))
             if site is not None:
                 self.claims[patch] += 1
                 logger.debug(f"{item.name}: Docks at patch={patch.center} steps={steps[site]} claims={self.claims[patch]}/{self.capacity[patch]}")
@@ -150,9 +157,19 @@ class BaseDesign:
         logger.debug(f"{item.name}: No site reason=no_ore_in_reach patches={len(self.ore)}")
         return None
 
-    def nearest_site(self, item: Structure, anchor: tuple[float, float], sites: list[tuple[int, int]]) -> tuple[int, int] | None:
+    def spaced_site(self, item: Structure, anchor: tuple[float, float]) -> tuple[int, int] | None:
         footprint = item.footprint
-        return self.pick(item, sites, lambda site: distance((site[0] + (footprint.width - 1) / 2, site[1] + (footprint.height - 1) / 2), anchor))
+        return self.pick(item, self.candidates(footprint, self.open_ground), self.spaced(footprint, lambda site: distance(self.center(footprint, site), anchor)))
+
+    def spaced(self, footprint: Footprint, score: Callable[[tuple[int, int]], object]) -> Callable[[tuple[int, int]], tuple[int, object]]:
+        return lambda site: (-int(min(NUKE_SPACING, self.spacing(footprint, site))), score(site))
+
+    def spacing(self, footprint: Footprint, site: tuple[int, int]) -> float:
+        center = self.center(footprint, site)
+        return min((distance(center, other) for other in self.centers), default=math.inf)
+
+    def center(self, footprint: Footprint, site: tuple[int, int]) -> tuple[float, float]:
+        return site[0] + (footprint.width - 1) / 2, site[1] + (footprint.height - 1) / 2
 
     def pick(self, item: Structure, sites: list[tuple[int, int]], score: Callable[[tuple[int, int]], object]) -> tuple[int, int] | None:
         for site in sorted(sites, key=score):
@@ -188,7 +205,9 @@ class BaseDesign:
         self.crowded.update((x + dx, y + dy) for x, y in shifted(site, footprint.cells) for dx, dy in CLEARANCE)
         self.blocked.update(shifted(site, footprint.solid))
         self.exits += shifted(site, footprint.open)
-        logger.info(f"Reserved {item.name} at={site} from_home={distance(site, self.home):.1f}")
+        spacing = self.spacing(footprint, site)
+        self.centers.append(self.center(footprint, site))
+        logger.info(f"Reserved {item.name} at={site} from_home={distance(site, self.home):.1f} spacing={spacing:.1f}")
 
     def rank(self, routes: list[Route]) -> list[Approach]:
         approaches: list[Approach] = []

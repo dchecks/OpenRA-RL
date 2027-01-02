@@ -3,8 +3,8 @@ import math
 from array import array
 
 from openra_env.bots.goal_bot.intel import Intel
-from openra_env.bots.goal_bot.items import BARRACKS, CONSTRUCTION_YARD, ORE_REFINERY, PILLBOX, POWER_PLANT, RADAR_DOME, TECH_CENTER, TURRET, WAR_FACTORY, Footprint, Structure
-from openra_env.bots.goal_bot.layout import ORE_REACH, BaseDesign
+from openra_env.bots.goal_bot.items import BARRACKS, CONSTRUCTION_YARD, ORE_REFINERY, PILLBOX, POWER_PLANT, RADAR_DOME, SERVICE_DEPOT, TECH_CENTER, TURRET, WAR_FACTORY, Footprint, Structure
+from openra_env.bots.goal_bot.layout import NUKE_SPACING, ORE_REACH, BaseDesign
 from openra_env.bots.goal_bot.map_view import MapView
 from openra_env.models import MapInfoModel, OpenRAObservation, SpawnPointModel, UnitInfoModel
 
@@ -18,7 +18,8 @@ SIZE = 64
 HOME = (32, 32)
 EAST = (60, 32)
 PHASE_ONE = [POWER_PLANT, ORE_REFINERY, BARRACKS, WAR_FACTORY, POWER_PLANT, ORE_REFINERY, PILLBOX, PILLBOX, TURRET]
-PHASE_TWO = [RADAR_DOME, TECH_CENTER, POWER_PLANT, POWER_PLANT, POWER_PLANT, ORE_REFINERY]
+PHASE_TWO = [RADAR_DOME, TECH_CENTER, SERVICE_DEPOT, POWER_PLANT, POWER_PLANT, POWER_PLANT, ORE_REFINERY]
+DEFENCES = (PILLBOX, TURRET)
 
 
 def block(left: int, top: int, right: int, bottom: int) -> list[tuple[int, int]]:
@@ -153,6 +154,37 @@ def test_power_goes_behind_the_yard_and_production_toward_the_enemy():
     assert all(center(POWER_PLANT, design.site(POWER_PLANT))[0] < HOME[0] for _ in range(3))
     assert center(BARRACKS, design.site(BARRACKS))[0] > HOME[0]
     assert center(WAR_FACTORY, design.site(WAR_FACTORY))[0] > HOME[0]
+
+
+def test_the_service_depot_goes_toward_the_way_out():
+    # Requirement: units drive to the service depot for repairs, so like the barracks and war factory it sits toward the way out to the enemy.
+    assert center(SERVICE_DEPOT, designed(observation()).site(SERVICE_DEPOT))[0] > HOME[0]
+
+
+def test_buildings_stand_a_nuke_apart_when_there_is_room():
+    # Requirement: with room in the build radius, every building's centre is at least NUKE_SPACING (the Atomic warhead's largest 5-cell spread step) from every other's,
+    # so one strike can't take out several; defences are exempt and still cluster on their approach.
+    design = designed(observation(ore=block(40, 24, 46, 30) + block(18, 36, 22, 44)))
+    sites = [(item, design.site(item)) for item in PHASE_ONE + PHASE_TWO]
+    centres = [center(CONSTRUCTION_YARD, design.yard)] + [center(item, site) for item, site in sites if item not in DEFENCES]
+    defences = [site for item, site in sites if item in DEFENCES]
+
+    assert all(math.dist(first, second) >= NUKE_SPACING for index, first in enumerate(centres) for second in centres[index + 1:])
+    assert min(math.dist(first, second) for index, first in enumerate(defences) for second in defences[index + 1:]) < NUKE_SPACING
+
+
+def test_a_cramped_base_packs_tighter_rather_than_leaving_buildings_unplaced():
+    # Requirement: when the ground runs out at NUKE_SPACING, a building takes the largest spacing that still fits, down to the one-cell clearance, instead of getting no site.
+    island = set(block(25, 25, 39, 39))
+    design = designed(observation(rock=[cell for cell in block(0, 0, SIZE - 1, SIZE - 1) if cell not in island]))
+    sites = [design.site(POWER_PLANT) for _ in range(8)]
+
+    assert None not in sites
+    centres = [center(CONSTRUCTION_YARD, design.yard)] + [center(POWER_PLANT, site) for site in sites]
+    spacings = [min(math.dist(centre, earlier) for earlier in centres[:index]) for index, centre in enumerate(centres) if index]
+    tiers = [min(NUKE_SPACING, int(spacing)) for spacing in spacings]
+    assert min(spacings) < NUKE_SPACING
+    assert tiers == sorted(tiers, reverse=True)
 
 
 def test_defences_sit_on_the_approach_between_home_and_the_enemy():
