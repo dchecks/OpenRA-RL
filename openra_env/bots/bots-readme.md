@@ -19,7 +19,7 @@ Every bot is a plugin: a folder under `openra_env/bots/` that the host finds on 
 
 ## Running it
 
-- Dev run: `uv run python -m openra_env.dev <lobby_type>` syncs the bots, starts OpenRA straight into a skirmish on Mass Confliction with the bot in slot Multi0 against a normal AI, and plays it in the same process. The dev bot's units and buildings take no damage. Closing the game ends the run. For PyCharm, copy `.run/Dan's Bot.run.xml` and set its parameter to your `lobby_type`.
+- Dev run: `uv run python -m openra_env.dev <lobby_type>` syncs the bots, starts OpenRA straight into a skirmish on Mass Confliction with the bot in slot Multi0 against a normal AI, and plays it in the same process. The dev bot's invincibility cheat starts off; turn it on from the spectator cheat buttons. Closing the game ends the run. For PyCharm, copy `.run/Dan's Bot.run.xml` and set its parameter to your `lobby_type`.
 - Lobby game: pick the bot for a slot in the skirmish lobby. The game runs `openra-rl warm <lobby_type>` when the bot is placed in the slot (override the `warm_up()` classmethod to load anything slow) and `openra-rl attach <lobby_type> --session <id>` when the game starts.
 
 ## While it plays
