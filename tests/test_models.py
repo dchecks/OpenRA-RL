@@ -14,6 +14,7 @@ from openra_env.models import (
     OpenRAState,
     PlayerInfoModel,
     ProductionInfoModel,
+    SpawnPointModel,
     UnitInfoModel,
 )
 
@@ -289,6 +290,15 @@ class TestOpenRAObservation:
         player = PlayerInfoModel(name="Normal AI", internal_name="Multi1", team=2, faction="england", side="allied", relationship="enemy", is_bot=True)
         restored = OpenRAObservation(**OpenRAObservation(players=[player]).model_dump())
         assert restored.players == [player]
+
+    def test_observation_carries_spawn_points_and_earned_credits(self):
+        # Requirement: bots see every spawn point on the map and their earned credits, defaulting to none and zero.
+        assert OpenRAObservation().map_info.spawn_points == []
+        assert OpenRAObservation().economy.earned == 0
+        spawn_points = [SpawnPointModel(cell_x=12, cell_y=20), SpawnPointModel(cell_x=100, cell_y=96)]
+        restored = OpenRAObservation(**OpenRAObservation(map_info=MapInfoModel(spawn_points=spawn_points), economy=EconomyInfo(earned=1400)).model_dump())
+        assert restored.map_info.spawn_points == spawn_points
+        assert restored.economy.earned == 1400
 
 
 class TestOpenRAState:

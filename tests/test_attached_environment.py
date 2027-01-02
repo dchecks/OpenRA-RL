@@ -8,7 +8,7 @@ from openenv.core.env_server.serialization import serialize_observation
 
 from openra_env.client import OpenRAEnv
 from openra_env.generated import rl_bridge_pb2
-from openra_env.models import ActionType, CommandModel, PlayerInfoModel
+from openra_env.models import ActionType, CommandModel, PlayerInfoModel, SpawnPointModel
 from openra_env.server.attached_environment import AttachedOpenRAEnvironment
 
 
@@ -62,6 +62,23 @@ def test_bot_observation_carries_players_with_their_side(MockBridge, MockProcess
         PlayerInfoModel(name="LLM (test-model)", internal_name="Multi1", team=0, faction="england", side="allied", relationship="self", is_bot=True),
         PlayerInfoModel(name="Normal AI", internal_name="Multi0", team=0, faction="Random", side="", relationship="enemy", is_bot=True),
     ]
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_bot_observation_carries_spawn_points_and_earned_credits(MockBridge, MockProcess):
+    # Requirement: the observation a lobby bot receives carries every spawn point on the map and its earned credits.
+    env = _attached_env()
+    first_look = _first_look()
+    first_look.map_info.spawn_points.add(x=10, y=12)
+    first_look.map_info.spawn_points.add(x=50, y=52)
+    first_look.economy.earned = 750
+    env._bridge.observe.return_value = first_look
+
+    result = OpenRAEnv(base_url="http://localhost:8000")._parse_result(serialize_observation(env.reset()))
+
+    assert result.observation.map_info.spawn_points == [SpawnPointModel(cell_x=10, cell_y=12), SpawnPointModel(cell_x=50, cell_y=52)]
+    assert result.observation.economy.earned == 750
 
 
 @patch("openra_env.server.openra_environment.OpenRAProcessManager")

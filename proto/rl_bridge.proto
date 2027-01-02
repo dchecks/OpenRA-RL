@@ -84,6 +84,7 @@ message RlEconomy {
   int32 power_drained = 4;
   int32 resource_capacity = 5;
   int32 harvester_count = 6;
+  int32 earned = 7;
 }
 
 message RlMilitary {
@@ -161,6 +162,12 @@ message RlMapInfo {
   int32 height = 2;         // Map height in cells
   string map_name = 3;
   int32 water_cells = 4;
+  repeated RlCell spawn_points = 5;
+}
+
+message RlCell {
+  int32 x = 1;
+  int32 y = 2;
 }
 
 // ─── Actions (Agent → Game) ──────────────────────────────────────────────────

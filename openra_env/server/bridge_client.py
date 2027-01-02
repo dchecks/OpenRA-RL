@@ -206,6 +206,7 @@ def observation_to_dict(obs: rl_bridge_pb2.GameObservation) -> dict:
             "power_drained": obs.economy.power_drained,
             "resource_capacity": obs.economy.resource_capacity,
             "harvester_count": obs.economy.harvester_count,
+            "earned": obs.economy.earned,
         },
         "military": {
             "units_killed": obs.military.units_killed,
@@ -328,6 +329,7 @@ def observation_to_dict(obs: rl_bridge_pb2.GameObservation) -> dict:
             "height": obs.map_info.height,
             "map_name": obs.map_info.map_name,
             "water_cells": obs.map_info.water_cells,
+            "spawn_points": [{"cell_x": cell.x, "cell_y": cell.y} for cell in obs.map_info.spawn_points],
         },
         "available_production": [item for item in obs.available_production if obs.map_info.water_cells or item not in WATER_BUILDINGS],
         "done": obs.done,

@@ -77,6 +77,7 @@ class EconomyInfo(Action):
     power_drained: int = Field(default=0, description="Total power consumption")
     resource_capacity: int = Field(default=0, description="Maximum resource storage")
     harvester_count: int = Field(default=0, description="Number of active harvesters")
+    earned: int = Field(default=0, description="Total credits earned: harvesting plus refunds and any other cash received")
 
 
 class MilitaryInfo(Action):
@@ -156,6 +157,11 @@ class ProductionInfoModel(Action):
     paused: bool = Field(default=False, description="Whether production is paused")
 
 
+class SpawnPointModel(Action):
+    cell_x: int = Field(default=0, description="Cell position X")
+    cell_y: int = Field(default=0, description="Cell position Y")
+
+
 class MapInfoModel(Action):
     """Basic map information."""
 
@@ -163,6 +169,7 @@ class MapInfoModel(Action):
     height: int = Field(default=0, description="Map height in cells")
     map_name: str = Field(default="", description="Map display name")
     water_cells: int = Field(default=0, description="Number of water terrain cells")
+    spawn_points: List[SpawnPointModel] = Field(default_factory=list, description="Every start position on the map, not which player has which")
 
 
 class PlayerInfoModel(Action):

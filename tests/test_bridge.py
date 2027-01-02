@@ -261,6 +261,21 @@ class TestObservationToDict:
         assert d["map_info"]["height"] == 128
         assert d["map_info"]["map_name"] == "Test Map"
 
+    def test_map_info_carries_every_spawn_point(self):
+        # Requirement: the map info lists every spawn point on the map as cell coordinates, in the engine's order.
+        obs = self._make_observation()
+        obs.map_info.spawn_points.add(x=12, y=20)
+        obs.map_info.spawn_points.add(x=100, y=96)
+        d = observation_to_dict(obs)
+        assert d["map_info"]["spawn_points"] == [{"cell_x": 12, "cell_y": 20}, {"cell_x": 100, "cell_y": 96}]
+
+    def test_economy_carries_earned_credits(self):
+        # Requirement: the economy carries the player's running total of earned credits.
+        obs = self._make_observation()
+        obs.economy.earned = 1400
+        d = observation_to_dict(obs)
+        assert d["economy"]["earned"] == 1400
+
     def test_available_production(self):
         obs = self._make_observation(available_production=["e1", "e3", "1tnk"])
         d = observation_to_dict(obs)
