@@ -9,6 +9,7 @@ SELF = "self"
 EVADE_MIN_TICKS = 15
 EVADE_DISTANCE = 3
 EVADE_HOLD_TICKS = 40
+HOMING_WEAPONS = ("APTusk", "Dragon", "HellfireAA", "HellfireAG", "MammothTusk", "Maverick", "Nike", "RedEye", "Stinger", "StingerAA", "SubMissile", "SubMissileAA", "TorpTube")
 
 
 class Evasion:
@@ -25,7 +26,7 @@ class Evasion:
         commands = []
         for shot in obs.attacks:
             unit = units.get(shot.target_id)
-            if unit is None or shot.target_owner not in ours or shot.lands_in_ticks < EVADE_MIN_TICKS or self.evading(unit.actor_id):
+            if unit is None or shot.target_owner not in ours or shot.lands_in_ticks < EVADE_MIN_TICKS or shot.weapon in HOMING_WEAPONS or self.evading(unit.actor_id):
                 continue
             escape = self.escape(unit, shot, view)
             if escape is None:

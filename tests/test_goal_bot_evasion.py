@@ -32,21 +32,22 @@ def shelled(tick: int, attacks: tuple[AttackModel, ...]) -> OpenRAObservation:
     return OpenRAObservation(tick=tick, players=PLAYERS, units=[SOLDIER], attacks=list(attacks), map_info=MapInfoModel(width=SIZE, height=SIZE), spatial_map=GROUND, spatial_channels=CHANNELS)
 
 
-def shell(lands_in: int, attacker_visible: bool = True, target_owner: str = OURS) -> AttackModel:
+def shell(lands_in: int, attacker_visible: bool = True, target_owner: str = OURS, weapon: str = "155mm") -> AttackModel:
     return AttackModel(attacker_id=90 if attacker_visible else 0, attacker_type="arty" if attacker_visible else "", attacker_cell_x=20 if attacker_visible else 0, attacker_cell_y=10 if attacker_visible else 0,
-                       attacker_visible=attacker_visible, target_id=1, target_type="e1", target_owner=target_owner, target_cell_x=10, target_cell_y=10, target_visible=True, weapon="155mm",
+                       attacker_visible=attacker_visible, target_id=1, target_type="e1", target_owner=target_owner, target_cell_x=10, target_cell_y=10, target_visible=True, weapon=weapon,
                        impact_cell_x=10, impact_cell_y=10, lands_in_ticks=lands_in, tick=100)
 
 
 def test_a_unit_steps_out_of_a_slow_shell_away_from_the_shooter():
     # Requirement: when a slow shot (artillery and the like) is aimed at one of our units, the unit moves EVADE_DISTANCE cells clear of the impact,
-    # away from the shooter when it is visible; instant shots and shots at other players' units are ignored.
+    # away from the shooter when it is visible; instant shots, homing missiles (which follow the unit) and shots at other players' units are ignored.
     commands = GoalBot().decide(shelled(100, (shell(40),))).commands
 
     assert len(commands) == 1 and commands[0].action == ActionType.MOVE and commands[0].actor_id == 1
     assert (commands[0].target_x, abs(commands[0].target_y - 10)) == (7, 3)
     assert GoalBot().decide(shelled(100, (shell(EVADE_MIN_TICKS - 1),))).commands == []
     assert GoalBot().decide(shelled(100, (shell(40, target_owner="Multi1"),))).commands == []
+    assert GoalBot().decide(shelled(100, (shell(40, weapon="Maverick"),))).commands == []
 
 
 def test_a_unit_dodging_isnt_ordered_back_by_its_goal_until_the_hold_ends():
