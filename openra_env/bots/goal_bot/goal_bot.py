@@ -4,12 +4,12 @@ from openra_env.bots.base import ObservationBot
 from openra_env.bots.goal_bot.goal import Goal, Want
 from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import BUILDING_LANE, DEFENSE_LANE
+from openra_env.bots.goal_bot.pacer import Pacer
 from openra_env.bots.goal_bot.planner import Planner, ScriptedPlanner
 from openra_env.models import ActionType, CommandModel, OpenRAAction, OpenRAObservation
 
 logger = logging.getLogger(__name__)
 
-ORDER_LATENCY_TICKS = 25
 AUTO_PLACE = (0, 0)
 PLACEMENT_LANES = (BUILDING_LANE, DEFENSE_LANE)
 
@@ -26,7 +26,7 @@ class GoalBot(ObservationBot):
         self.intel = Intel()
         self.goals: list[Goal] = []
         self.achieved: set[str] = set()
-        self.holds: dict[str, int] = {}
+        self.lanes = Pacer()
         self.jobs: dict[str, Want] = {}
 
     async def prepare(self, obs: OpenRAObservation):
@@ -36,19 +36,13 @@ class GoalBot(ObservationBot):
         logger.info(f"Planned goals={[goal.name for goal in self.goals]} tick={obs.tick}")
 
     def decide(self, obs: OpenRAObservation) -> OpenRAAction:
+        self.intel.update(obs)
         self.track_achieved(obs)
-        commands = self.place_finished(obs)
-        for goal in self.goals:
-            if not goal.ready(obs):
-                continue
-            for want in goal.next_wants(obs):
-                lane = want.item.lane
-                if not self.lane_free(obs, lane):
-                    continue
-                logger.info(f"{goal.name}: Starting {want.item.name} lane={lane} owned={want.item.owned(obs)} target={want.count} at={want.at} tick={obs.tick} cash={obs.economy.cash}")
-                commands.append(want.item.order(obs))
-                self.jobs[lane] = want
-                self.hold(obs, lane)
+        active = [goal for goal in self.goals if goal.name not in self.achieved and goal.ready(obs)]
+        self.muster(obs, active)
+        commands = self.place_finished(obs) + self.produce(obs, active)
+        for goal in active:
+            commands += goal.orders(obs)
         return OpenRAAction(commands=commands)
 
     def track_achieved(self, obs: OpenRAObservation):
@@ -59,16 +53,45 @@ class GoalBot(ObservationBot):
             logger.info(f"{name}: Goal no longer achieved tick={obs.tick}")
         self.achieved = achieved
 
+    def muster(self, obs: OpenRAObservation, active: list[Goal]):
+        claimed: set[int] = set()
+        for goal in self.goals:
+            for squad in goal.squads():
+                squad.prune(obs)
+                if goal not in active and squad.actor_ids:
+                    logger.info(f"{goal.name}: Squad released units={sorted(squad.actor_ids)} tick={obs.tick}")
+                    squad.disband()
+                claimed |= squad.actor_ids
+        for goal in active:
+            for squad in goal.squads():
+                recruits = squad.fill(obs, claimed)
+                claimed |= {unit.actor_id for unit in recruits}
+                for unit in recruits:
+                    logger.info(f"{goal.name}: Enlisted {unit.type} id={unit.actor_id} squad={len(squad.actor_ids)}/{squad.size} tick={obs.tick}")
+
+    def produce(self, obs: OpenRAObservation, active: list[Goal]) -> list[CommandModel]:
+        commands = []
+        for goal in active:
+            for want in goal.next_wants(obs):
+                lane = want.item.lane
+                if not self.lane_free(obs, lane):
+                    continue
+                logger.info(f"{goal.name}: Starting {want.item.name} lane={lane} owned={want.item.owned(obs)} target={want.count} at={want.at} tick={obs.tick} cash={obs.economy.cash}")
+                commands.append(want.item.order(obs))
+                self.jobs[lane] = want
+                self.lanes.hold(lane, obs.tick)
+        return commands
+
     def place_finished(self, obs: OpenRAObservation) -> list[CommandModel]:
         commands = []
         for entry in obs.production:
             lane = entry.queue_type
-            if lane not in PLACEMENT_LANES or entry.remaining_ticks != 0 or obs.tick < self.holds.get(lane, 0):
+            if lane not in PLACEMENT_LANES or entry.remaining_ticks != 0 or not self.lanes.ready(lane, obs.tick):
                 continue
             cell = self.placement_cell(lane, entry.item)
             logger.info(f"Placing {entry.item} lane={lane} at={cell} tick={obs.tick}")
             commands.append(CommandModel(action=ActionType.PLACE_BUILDING, item_type=entry.item, target_x=cell[0], target_y=cell[1]))
-            self.hold(obs, lane)
+            self.lanes.hold(lane, obs.tick)
         return commands
 
     def placement_cell(self, lane: str, item: str) -> tuple[int, int]:
@@ -78,7 +101,4 @@ class GoalBot(ObservationBot):
         return job.at
 
     def lane_free(self, obs: OpenRAObservation, lane: str) -> bool:
-        return obs.tick >= self.holds.get(lane, 0) and not any(entry.queue_type == lane for entry in obs.production)
-
-    def hold(self, obs: OpenRAObservation, lane: str):
-        self.holds[lane] = obs.tick + ORDER_LATENCY_TICKS
+        return self.lanes.ready(lane, obs.tick) and not any(entry.queue_type == lane for entry in obs.production)

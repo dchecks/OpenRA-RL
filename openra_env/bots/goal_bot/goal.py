@@ -1,7 +1,8 @@
 from abc import ABC, abstractmethod
 
 from openra_env.bots.goal_bot.items import Item
-from openra_env.models import OpenRAObservation
+from openra_env.bots.goal_bot.squad import Squad
+from openra_env.models import CommandModel, OpenRAObservation
 
 
 class Want:
@@ -32,6 +33,12 @@ class Goal(ABC):
 
     def ready(self, obs: OpenRAObservation) -> bool:
         return self.after is None or self.after.achieved(obs)
+
+    def squads(self) -> list[Squad]:
+        return []
+
+    def orders(self, obs: OpenRAObservation) -> list[CommandModel]:
+        return []
 
     def next_wants(self, obs: OpenRAObservation) -> list[Want]:
         first_per_lane: dict[str, Want] = {}

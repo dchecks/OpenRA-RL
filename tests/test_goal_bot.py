@@ -6,10 +6,11 @@ import pytest
 from openra_env.bots import LOBBY_BOTS
 from openra_env.bots.goal_bot.build_order import BuildOrder
 from openra_env.bots.goal_bot.goal import Goal, Want
-from openra_env.bots.goal_bot.goal_bot import ORDER_LATENCY_TICKS, GoalBot
+from openra_env.bots.goal_bot.goal_bot import GoalBot
 from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import DEFENSE_LANE, POWER_PLANT, RIFLEMAN, Structure
 from openra_env.bots.goal_bot.map_view import MapView
+from openra_env.bots.goal_bot.pacer import ORDER_LATENCY_TICKS
 from openra_env.bots.goal_bot.planner import Planner
 from openra_env.models import ActionType, BuildingInfoModel, CommandModel, MapInfoModel, OpenRAObservation, ProductionInfoModel, UnitInfoModel
 
@@ -38,12 +39,14 @@ def train(item: str) -> CommandModel:
     return CommandModel(action=ActionType.TRAIN, item_type=item)
 
 
-def spatial(width: int, height: int, ore: tuple[tuple[int, int], ...] = (), explored: tuple[tuple[int, int], ...] = ()) -> str:
+def spatial(width: int, height: int, ore: tuple[tuple[int, int], ...] = (), explored: tuple[tuple[int, int], ...] = (), visible: tuple[tuple[int, int], ...] = ()) -> str:
     values = array("f", [0.0] * (width * height * CHANNELS))
     for x, y in ore:
         values[(y * width + x) * CHANNELS + 2] = 1.0
     for x, y in explored:
         values[(y * width + x) * CHANNELS + 4] = 0.5
+    for x, y in visible:
+        values[(y * width + x) * CHANNELS + 4] = 1.0
     return base64.b64encode(values.tobytes()).decode("ascii")
 
 
@@ -53,7 +56,7 @@ def mapped(width: int, height: int, ore: tuple[tuple[int, int], ...] = (), explo
 
 async def planned() -> GoalBot:
     bot = GoalBot()
-    await bot.prepare(observed(tick=3, buildings=(), units=(MCV,), available=[]))
+    await bot.prepare(mapped(60, 60, ore=((45, 45), (46, 45))))
     return bot
 
 
@@ -80,11 +83,11 @@ def test_goal_bot_registers_as_a_lobby_bot():
 
 async def test_goals_come_from_the_planner_while_the_game_is_held():
     # Requirement: the bot starts with no goals and orders nothing; its planner sets the goals in prepare(), before play starts,
-    # with the scripted planner giving base, economy, expansion and infantry in that priority.
+    # with the scripted planner giving base, economy, expansion, scout, ore guard and war factory strike in that priority.
     bot = GoalBot()
 
     assert bot.decide(observed()).commands == []
-    assert [goal.name for goal in (await planned()).goals] == ["base", "economy", "expansion", "infantry"]
+    assert [goal.name for goal in (await planned()).goals] == ["base", "economy", "expansion", "scout", "guard_ore", "strike_war_factory"]
 
 
 async def test_the_bot_plays_whatever_goals_its_planner_gives():
@@ -144,8 +147,8 @@ async def test_a_lane_waits_for_its_order_to_take_effect_before_the_next():
     assert bot.decide(observed(tick=100 + ORDER_LATENCY_TICKS)).commands == [build("powr")]
 
 
-async def test_infantry_waits_for_a_barracks_then_trains_alongside_the_base():
-    # Requirement: the infantry goal does nothing until riflemen are buildable, then trains in its own lane while the base goal keeps building.
+async def test_riflemen_wait_for_a_barracks_then_train_alongside_the_base():
+    # Requirement: the ore guard's riflemen wait until riflemen are buildable, then train in their own lane while the base goal keeps building.
     assert (await planned()).decide(observed(buildings=("fact", "powr", "proc"))).commands == [build("tent")]
     assert (await planned()).decide(observed(buildings=("fact", "powr", "proc", "tent"), available=ALLIED_BASE + ["e1"])).commands == [build("weap"), train("e1")]
 
@@ -164,7 +167,7 @@ async def test_economy_adds_harvesters_once_buildable_and_expands_once_the_base_
 
 async def test_a_met_goal_orders_nothing_and_a_lost_building_reopens_it():
     # Requirement: goals describe the state to keep; with everything standing nothing is ordered, and a destroyed building is built again.
-    everything = observed(buildings=FULL_BASE + ("powr", "proc"), units=harvesters(4) + tuple(UnitInfoModel(actor_id=200 + index, type="e1") for index in range(6)))
+    everything = observed(buildings=FULL_BASE + ("powr", "proc"), units=harvesters(4))
     lost_power = everything.model_copy(update={"buildings": [building for building in everything.buildings if building.type != "powr"]})
 
     assert (await planned()).decide(everything).commands == []
