@@ -76,6 +76,9 @@ class ObservationBot(LobbyBot):
     def decide(self, obs: OpenRAObservation) -> OpenRAAction:
         ...
 
+    async def prepare(self, obs: OpenRAObservation):
+        logger.debug(f"{type(self).__name__}: Nothing to prepare")
+
     @classmethod
     def debug_state(cls, obs: OpenRAObservation, commands: list[dict]) -> dict:
         return {
@@ -96,6 +99,15 @@ class ObservationBot(LobbyBot):
         async with OpenRAEnv(base_url=server_url, message_timeout_s=300.0) as env:
             result = await env.reset()
             obs = result.observation
+            logger.info(f"{name}: Preparing while the game is held map={obs.map_info.map_name!r} tick={obs.tick}")
+            started = time.monotonic()
+            try:
+                await self.prepare(obs)
+            except Exception as error:
+                logger.exception(f"{name}: prepare() failed, leaving the game")
+                telemetry.status(f"prepare() failed: {error!r}")
+                raise
+            logger.info(f"{name}: Prepared elapsed={time.monotonic() - started:.1f}s")
             logger.info(f"{name}: Game started map={obs.map_info.map_name!r} tick={obs.tick}")
             telemetry.status(f"{type(self).__name__} playing map={obs.map_info.map_name!r}; full log at {telemetry.log_path}")
             steps = 0

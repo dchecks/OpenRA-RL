@@ -10,6 +10,7 @@ Every bot is a plugin: a folder under `openra_env/bots/` that the host finds on 
    - `lobby_name()`: a classmethod returning the name shown in the skirmish lobby.
    - `__init__` with no arguments; the host creates the bot with `bot_class()`.
    - `decide(obs: OpenRAObservation) -> OpenRAAction`: called once per observation, returning the commands to send this step. An empty `commands` list sends nothing.
+   - `async prepare(obs: OpenRAObservation)`, optional: called once with the first observation while the game is held on the Preparing bots screen. Play starts when it returns, so this is where a bot plans. If it raises, the bot leaves the game.
 
    A bot that runs its own game loop (the LLM and MCP bots) subclasses `LobbyBot` instead and implements `play(server_url, session_id)`.
 3. Imports: from the rest of `openra_env` a plugin may import only `openra_env.bots.base` and `openra_env.models`, plus its own files, and nothing outside the folder imports from the plugin. `tests/test_lobby_bots.py` fails on either.

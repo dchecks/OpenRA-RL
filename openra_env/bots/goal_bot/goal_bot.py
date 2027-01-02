@@ -1,8 +1,9 @@
 import logging
 
 from openra_env.bots.base import ObservationBot
-from openra_env.bots.goal_bot.goal import Goal, Want
-from openra_env.bots.goal_bot.items import BARRACKS, BUILDING_LANE, CONSTRUCTION_YARD, HARVESTER, ORE_REFINERY, POWER_PLANT, RIFLEMAN, WAR_FACTORY
+from openra_env.bots.goal_bot.goal import Goal
+from openra_env.bots.goal_bot.items import BUILDING_LANE
+from openra_env.bots.goal_bot.planner import Planner, ScriptedPlanner
 from openra_env.models import ActionType, CommandModel, OpenRAAction, OpenRAObservation
 
 logger = logging.getLogger(__name__)
@@ -18,12 +19,15 @@ class GoalBot(ObservationBot):
         return "Goal Bot"
 
     def __init__(self):
-        base = Goal("base", [Want(CONSTRUCTION_YARD), Want(POWER_PLANT), Want(ORE_REFINERY), Want(BARRACKS), Want(WAR_FACTORY)])
-        economy = Goal("economy", [Want(ORE_REFINERY), Want(HARVESTER, 4), Want(ORE_REFINERY, 2, after=base)])
-        infantry = Goal("infantry", [Want(RIFLEMAN, 6)])
-        self.goals = [base, economy, infantry]
+        self.planner: Planner = ScriptedPlanner()
+        self.goals: list[Goal] = []
         self.achieved: set[str] = set()
         self.holds: dict[str, int] = {}
+
+    async def prepare(self, obs: OpenRAObservation):
+        logger.info(f"Planning planner={type(self.planner).__name__} tick={obs.tick}")
+        self.goals = await self.planner.plan(obs)
+        logger.info(f"Planned goals={[goal.name for goal in self.goals]} tick={obs.tick}")
 
     def decide(self, obs: OpenRAObservation) -> OpenRAAction:
         self.track_achieved(obs)

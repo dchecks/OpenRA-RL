@@ -493,3 +493,64 @@ async def test_an_error_in_decide_plays_a_no_op_instead_of_ending_the_game():
     sent = [call.args[0].commands for call in env.step.await_args_list]
     assert sent[0] == []
     assert sent[1][0].action == ActionType.DEPLOY
+
+
+class PreparingBot(ObservationBot):
+
+    @classmethod
+    def lobby_name(cls) -> str:
+        return "Preparing"
+
+    def __init__(self, events: list[str], failure: Exception | None = None):
+        self.events = events
+        self.failure = failure
+
+    async def prepare(self, obs):
+        self.events.append(f"prepare tick={obs.tick}")
+        if self.failure:
+            raise self.failure
+
+    def decide(self, obs):
+        self.events.append(f"decide tick={obs.tick}")
+        return OpenRAAction(commands=[])
+
+
+def _held_game(events: list[str]) -> tuple[MagicMock, MagicMock]:
+    async def step(action):
+        events.append("step")
+        return _observed(1, result="win")
+
+    env = MagicMock()
+    env.reset = AsyncMock(return_value=_observed(0))
+    env.step = AsyncMock(side_effect=step)
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=env)
+    client.__aexit__ = AsyncMock(return_value=False)
+    return env, client
+
+
+@pytest.mark.asyncio
+async def test_observation_bot_prepares_on_the_first_observation_before_play_starts():
+    # Requirement: the game is held on the Preparing bots screen until the bot's first step; prepare() runs once with the first observation
+    # before any decision or step, so a bot can plan before play starts.
+    events = []
+    env, client = _held_game(events)
+
+    with patch("openra_env.bots.base.OpenRAEnv", return_value=client), patch("openra_env.bots.base.DebugTelemetry"):
+        await PreparingBot(events).play("http://127.0.0.1:1", "test-session")
+
+    assert events == ["prepare tick=0", "decide tick=0", "step"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_prepare_shows_in_the_debug_window_and_leaves_the_game_unplayed():
+    # Requirement: an exception in prepare() is shown in the debug window and ends the bot before it sends a single step.
+    events = []
+    env, client = _held_game(events)
+
+    with patch("openra_env.bots.base.OpenRAEnv", return_value=client), patch("openra_env.bots.base.DebugTelemetry") as telemetry_class:
+        with pytest.raises(ValueError, match="no plan"):
+            await PreparingBot(events, ValueError("no plan")).play("http://127.0.0.1:1", "test-session")
+
+    assert events == ["prepare tick=0"]
+    assert telemetry_class.return_value.status.call_args_list[-1].args[0] == "prepare() failed: ValueError('no plan')"
