@@ -5,8 +5,9 @@ from openra_env.bots.goal_bot.headroom import Power, Storage
 from openra_env.bots.goal_bot.intel import INCOME_WINDOW_TICKS, Intel
 from openra_env.bots.goal_bot.build_order import BuildOrder
 from openra_env.bots.goal_bot.goal import Want
-from openra_env.bots.goal_bot.items import BARRACKS, BASE_DEFENCE, BEST_POWER_PLANT, ORE_REFINERY, POWER_PLANT, RIFLEMAN, Structure
+from openra_env.bots.goal_bot.items import BARRACKS, BASE_DEFENCE, BEST_POWER_PLANT, ORE_REFINERY, POWER_PLANT, RIFLEMAN, WAR_FACTORY, Structure
 from openra_env.bots.goal_bot.load_shedding import LoadShedding
+from openra_env.bots.goal_bot.throughput import SPARE_CASH, SURPLUS_TICKS, Throughput
 from openra_env.bots.goal_bot.pacer import TICKS_PER_MINUTE
 from openra_env.bots.goal_bot.sites import Sites
 from openra_env.models import ActionType, BuildingInfoModel, CommandModel, EconomyInfo, OpenRAObservation, ProductionInfoModel
@@ -197,3 +198,20 @@ def test_low_power_switches_off_the_radar_first_and_back_on_when_power_returns()
     assert bot.decide(shed_scene(100, 100, 120)).commands == [CommandModel(action=ActionType.POWER_DOWN, actor_id=60)]
     assert bot.decide(shed_scene(200, 100, 80, powered=False)).commands == []
     assert bot.decide(shed_scene(300, 200, 80, powered=False)).commands == [CommandModel(action=ActionType.POWER_DOWN, actor_id=60)]
+
+
+def test_money_piling_up_adds_production_buildings_one_at_a_time():
+    # Requirement: when spare money stays above SPARE_CASH for SURPLUS_TICKS, production can't keep up with income, so another war factory is added,
+    # then a barracks, one at a time and only once the previous one stands.
+    bot = GoalBot()
+    throughput = Throughput("throughput", sites(WAR_FACTORY), sites(BARRACKS))
+    bot.goals = [throughput]
+    base = ("fact", "powr", "powr", "proc", "tent", "weap")
+
+    assert bot.decide(observed(tick=100, buildings=base, cash=SPARE_CASH)).commands == []
+    assert bot.decide(observed(tick=100 + SURPLUS_TICKS, buildings=base, cash=SPARE_CASH)).commands == [build("weap")]
+    assert bot.decide(observed(tick=200 + 2 * SURPLUS_TICKS, buildings=base, cash=SPARE_CASH)).commands == [build("weap")]
+    assert throughput.targets == {"war_factory": 2, "barracks": 1}
+    with_second = base + ("weap",)
+    bot.decide(observed(tick=300 + 2 * SURPLUS_TICKS, buildings=with_second, cash=SPARE_CASH))
+    assert bot.decide(observed(tick=300 + 3 * SURPLUS_TICKS, buildings=with_second, cash=SPARE_CASH)).commands == [build("tent")]
