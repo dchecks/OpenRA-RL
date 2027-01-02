@@ -5,10 +5,10 @@ from openra_env.bots.goal_bot.build_order import BuildOrder
 from openra_env.bots.goal_bot.defend import Defend
 from openra_env.bots.goal_bot.economy import Economy
 from openra_env.bots.goal_bot.goal import Goal, Want
+from openra_env.bots.goal_bot.headroom import Power
 from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import BARRACKS, BATTLE_TANK, CONSTRUCTION_YARD, ORE_REFINERY, POWER_PLANT, RADAR_DOME, RIFLEMAN, SERVICE_DEPOT, TECH_CENTER, WAR_FACTORY
 from openra_env.bots.goal_bot.layout import BaseDesign
-from openra_env.bots.goal_bot.power import Power
 from openra_env.bots.goal_bot.scout import Scout
 from openra_env.bots.goal_bot.sites import Sites
 from openra_env.bots.goal_bot.squad import Squad

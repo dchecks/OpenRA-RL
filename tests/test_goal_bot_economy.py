@@ -1,10 +1,10 @@
 from openra_env.bots.goal_bot.capacity import Capacity
 from openra_env.bots.goal_bot.economy import Economy
 from openra_env.bots.goal_bot.goal_bot import GoalBot
+from openra_env.bots.goal_bot.headroom import Power, Storage
 from openra_env.bots.goal_bot.intel import INCOME_WINDOW_TICKS, Intel
 from openra_env.bots.goal_bot.items import BARRACKS, ORE_REFINERY, POWER_PLANT, RIFLEMAN, Structure
 from openra_env.bots.goal_bot.pacer import TICKS_PER_MINUTE
-from openra_env.bots.goal_bot.power import Power
 from openra_env.bots.goal_bot.sites import Sites
 from openra_env.models import ActionType, CommandModel, EconomyInfo, OpenRAObservation, ProductionInfoModel
 from tests.test_goal_bot import ALLIED_BASE, build, harvesters, observed
@@ -47,6 +47,19 @@ def test_power_adds_a_plant_whenever_the_surplus_drops_below_its_margin():
     assert bot.decide(powered(100, 80)).commands == [build("powr")]
     assert bot.decide(powered(100, 60).model_copy(update={"tick": 200})).commands == []
     assert bot.decide(powered(100, 90, production=(queued,)).model_copy(update={"tick": 300})).commands == []
+
+
+def stocked(ore: int, capacity: int) -> OpenRAObservation:
+    return observed(buildings=("fact", "powr", "proc"), available=ALLIED_BASE + ["silo"]).model_copy(update={"economy": EconomyInfo(ore=ore, resource_capacity=capacity)})
+
+
+def test_storage_adds_a_silo_when_stored_ore_nears_capacity():
+    # Requirement: harvesters can't unload into full storage, so the storage goal builds a silo, one at a time, whenever stored ore passes STORAGE_FULL of capacity.
+    bot = GoalBot()
+    bot.goals = [Storage("storage", sites(Structure("silo", ("silo",))))]
+
+    assert bot.decide(stocked(1700, 2000)).commands == [build("silo")]
+    assert bot.decide(stocked(1000, 2000).model_copy(update={"tick": 200})).commands == []
 
 
 def test_income_is_measured_per_minute_over_the_last_few_minutes_of_earnings():
