@@ -125,3 +125,15 @@ def test_attack_advances_on_a_found_base_until_its_target_is_seen():
     assert bot.decide(scene(units=(rifleman(1),), enemy_buildings=(yard,), available=())).commands == [attack_move(1, (33, 31))]
     arrived = scene(tick=200, units=(rifleman(1, (31, 30)),), enemy_buildings=(yard, WAR_FACTORY_SEEN), visible=((30, 30), (33, 31)), available=())
     assert bot.decide(arrived).commands == [CommandModel(action=ActionType.ATTACK, actor_id=1, target_actor_id=900)]
+
+
+def test_attack_sweeps_the_enemy_base_until_its_target_is_seen():
+    # Requirement: with the target still unseen, the squad moves on through the enemy base, to the enemy's start position and to known buildings out of sight, nearest first.
+    bot = GoalBot()
+    bot.intel.enemy_spawns = [(36, 36), (5, 35)]
+    bot.goals = [Attack("strike", Squad(RIFLEMAN, 1), WAR_FACTORY, bot.intel)]
+    barracks = BuildingInfoModel(actor_id=902, type="tent", owner=ENEMY, cell_x=30, cell_y=30)
+
+    assert bot.decide(scene(units=(rifleman(1, (20, 20)),), enemy_buildings=(barracks,), available=())).commands == [attack_move(1, (30, 30))]
+    at_barracks = scene(tick=200, units=(rifleman(1, (29, 29)),), enemy_buildings=(barracks,), visible=((30, 30),), available=())
+    assert bot.decide(at_barracks).commands == [attack_move(1, (36, 36))]

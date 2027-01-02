@@ -4,7 +4,7 @@ from openra_env.bots.goal_bot.goal import Goal
 from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import Structure
 from openra_env.bots.goal_bot.map_view import distance
-from openra_env.bots.goal_bot.military import MilitaryGoal
+from openra_env.bots.goal_bot.military import MilitaryGoal, cell_of
 from openra_env.bots.goal_bot.squad import Squad
 from openra_env.models import ActionType, CommandModel, OpenRAObservation
 
@@ -29,7 +29,7 @@ class Attack(MilitaryGoal):
             return []
         if self.target_id == 0:
             self.lock_on(obs)
-        objective = self.objective()
+        objective = self.objective(cell_of(members[0]))
         if objective is None:
             return []
         if not self.launched:
@@ -49,11 +49,16 @@ class Attack(MilitaryGoal):
             commands += self.order(obs, member, command)
         return commands
 
-    def objective(self) -> tuple[int, int] | None:
+    def objective(self, position: tuple[int, int]) -> tuple[int, int] | None:
         if self.target_id != 0:
             building = self.intel.enemy_buildings[self.target_id]
             return building.cell_x, building.cell_y
-        return min(self.intel.enemy_bases.values(), key=lambda base: distance(base, self.intel.home), default=None)
+        unseen = [point for point in self.search_points() if not self.intel.view.visible(point)]
+        return min(unseen, key=lambda point: distance(point, position), default=None)
+
+    def search_points(self) -> list[tuple[int, int]]:
+        starts = [min(self.intel.enemy_spawns, key=lambda spawn: distance(spawn, base), default=base) for base in self.intel.enemy_bases.values()]
+        return starts + [(building.cell_x, building.cell_y) for building in self.intel.enemy_buildings.values()]
 
     def lock_on(self, obs: OpenRAObservation):
         known = [building for building in self.intel.enemy_buildings.values() if building.type in self.target.types]
