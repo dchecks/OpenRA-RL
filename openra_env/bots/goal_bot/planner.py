@@ -17,6 +17,6 @@ class ScriptedPlanner(Planner):
 
     async def plan(self, obs: OpenRAObservation) -> list[Goal]:
         base = BuildOrder("base", [Want(CONSTRUCTION_YARD), Want(POWER_PLANT), Want(ORE_REFINERY), Want(BARRACKS), Want(WAR_FACTORY)])
-        economy = BuildOrder("economy", [Want(ORE_REFINERY), Want(HARVESTER, 4), Want(ORE_REFINERY, 2, after=base)])
+        economy = BuildOrder("economy", [Want(ORE_REFINERY), Want(HARVESTER, 4), Want(POWER_PLANT, 2, after=base), Want(ORE_REFINERY, 2, after=base)])
         infantry = BuildOrder("infantry", [Want(RIFLEMAN, 6)])
         return [base, economy, infantry]
