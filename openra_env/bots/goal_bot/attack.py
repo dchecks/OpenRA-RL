@@ -29,8 +29,6 @@ class Attack(MilitaryGoal):
         self.rally: tuple[int, int] | None = None
         self.post: tuple[int, int] | None = None
         self.posted: Objective | None = None
-        self.front: Wave | None = None
-        self.peak = 0.0
         self.lent: set[int] = set()
         self.raised = 1
         self.forming = Wave(f"{name} wave 1", squad, intel, self.pacer, None)
@@ -62,28 +60,27 @@ class Attack(MilitaryGoal):
 
     def orders(self, obs: OpenRAObservation) -> list[CommandModel]:
         for wave in [wave for wave in self.waves if not wave.squad.members(obs)]:
-            logger.info(f"{wave.name}: Wave ended front={wave is self.front} tick={obs.tick}")
+            logger.info(f"{wave.name}: Wave ended launched={wave.launched} tick={obs.tick}")
             self.waves.remove(wave)
-            if wave is self.front:
-                self.front = None
         recruits = self.squad.members(obs)
         if self.rally is None and not self.set_rally(obs, recruits):
             return []
         self.watch_defences(obs)
         self.place_post(obs)
-        if recruits and len(recruits) >= self.squad.size() and not self.lent:
+        if recruits and len(recruits) >= self.squad.size() and not self.squad.actor_ids & self.lent:
             self.field(obs)
-        self.forming.station(self.rally)
-        commands = self.forming.regroup(obs, [recruit for recruit in self.squad.members(obs) if recruit.actor_id not in self.lent])
+        commands = self.forming.hold(obs, self.rally, self.lent)
         for wave in list(self.waves):
-            commands += self.lead_front(obs, wave) if wave is self.front else self.bring_up(obs, wave)
+            commands += self.command(obs, wave)
         self.merge(obs)
         return commands
 
     def spare(self, obs: OpenRAObservation, area: Area) -> list[UnitInfoModel]:
-        spared = [recruit for recruit in callable_to(area, self.squad.members(obs)) if recruit.actor_id not in self.lent]
-        self.lent |= {recruit.actor_id for recruit in spared}
-        self.forming.errands.forget(self.lent)
+        massing = self.squad.members(obs) + [member for wave in self.waves if not wave.launched for member in wave.squad.members(obs)]
+        spared = [unit for unit in callable_to(area, massing) if unit.actor_id not in self.lent]
+        self.lent |= {unit.actor_id for unit in spared}
+        for wave in [self.forming] + self.waves:
+            wave.errands.forget(self.lent)
         return spared
 
     def standing(self) -> list[BuildingInfoModel]:
@@ -93,7 +90,7 @@ class Attack(MilitaryGoal):
         return [min(self.intel.enemy_spawns, key=lambda spawn: distance(spawn, base), default=base) for base in self.intel.enemy_bases.values()]
 
     def leaders(self, obs: OpenRAObservation) -> list[UnitInfoModel]:
-        for wave in ([self.front] if self.front else []) + self.waves:
+        for wave in sorted(self.waves, key=lambda wave: not wave.launched):
             members = wave.squad.members(obs)
             if members:
                 return members
@@ -162,68 +159,37 @@ class Attack(MilitaryGoal):
         self.raised += 1
         self.forming = Wave(f"{self.name} wave {self.raised}", self.squad, self.intel, self.pacer, self.rally)
 
-    def lead_front(self, obs: OpenRAObservation, front: Wave) -> list[CommandModel]:
-        post = self.post or self.rally
-        objective = self.objective(front.squad.members(obs))
-        strength = front.group(obs).strength()
-        if front.launched:
-            if objective is not None and not front.beaten(obs):
-                commands = front.go(obs, objective)
-                self.settle(obs, front, objective)
-                return commands
-            logger.info(f"{front.name}: Front falling back to post at={post} strength={strength:.1f} launched_with={front.strength:.1f} tick={obs.tick}")
-            self.peak = strength
-            return front.hold(obs, post)
-        self.peak = max(self.peak, strength)
-        if strength < self.peak / 2 and post != self.rally:
-            logger.info(f"{front.name}: Forward post lost at={post} strength={strength:.1f} peak={self.peak:.1f} falling back to rally={self.rally} tick={obs.tick}")
-            self.post = self.rally
-            self.peak = strength
-            return front.hold(obs, self.rally)
-        if objective is not None and front.muster == post and front.gathered(obs) and strength >= self.assault_strength():
-            logger.info(f"{front.name}: Assault strength massed strength={strength:.1f} needed={self.assault_strength():.1f} at={post} tick={obs.tick}")
-            self.peak = 0.0
-            commands = front.go(obs, objective)
-            self.settle(obs, front, objective)
+    def command(self, obs: OpenRAObservation, wave: Wave) -> list[CommandModel]:
+        objective = self.objective(wave.squad.members(obs))
+        if not wave.launched:
+            if objective is None or not self.ready_to_march(obs, wave):
+                return wave.hold(obs, self.rally, self.lent)
+            logger.info(f"{wave.name}: Marching out strength={wave.group(obs).strength():.1f} needed={self.assault_strength():.1f} via post={self.post or self.rally} tick={obs.tick}")
+        elif objective is None or wave.beaten(obs):
+            logger.info(f"{wave.name}: Falling back to rally={self.rally} strength={wave.group(obs).strength():.1f} launched_with={wave.strength:.1f} tick={obs.tick}")
+            return wave.hold(obs, self.rally, self.lent)
+        if not wave.staged:
+            stop = Objective(self.post or self.rally, RENDEZVOUS_REACH)
+            commands = wave.go(obs, stop)
+            if wave.arrived(stop):
+                wave.staged = True
+                logger.info(f"{wave.name}: Staged at post={stop.cell} assaulting id={objective.actor_id} at={objective.cell} tick={obs.tick}")
             return commands
-        return front.hold(obs, post)
-
-    def bring_up(self, obs: OpenRAObservation, wave: Wave) -> list[CommandModel]:
-        post = self.post or self.rally
-        anchor = wave.group(obs).anchor()
-        fallback = min((post, self.rally), key=lambda point: distance(point, anchor))
-        if wave.beaten(obs):
-            logger.info(f"{wave.name}: Falling back to={fallback} strength={wave.group(obs).strength():.1f} launched_with={wave.strength:.1f} tick={obs.tick}")
-            wave.fallen = True
-        posted = wave.muster == post
-        if self.front is None and (posted or (wave.fallen and fallback == post)):
-            return self.promote(obs, wave)
-        if wave.fallen:
-            return wave.hold(obs, fallback)
-        if (not wave.launched and not wave.gathered(obs)) or (posted and not self.front.launched):
-            return wave.hold(obs, wave.muster)
-        objective = self.objective(wave.squad.members(obs)) if posted else Objective(post, RENDEZVOUS_REACH)
-        if objective is None:
-            return wave.hold(obs, wave.muster)
         commands = wave.go(obs, objective)
-        if not posted and wave.arrived(objective):
-            logger.info(f"{wave.name}: Reached post at={post} front={self.front.name if self.front else None} tick={obs.tick}")
-            wave.station(post)
+        self.settle(obs, wave, objective)
         return commands
 
-    def promote(self, obs: OpenRAObservation, wave: Wave) -> list[CommandModel]:
-        self.front = wave
-        wave.fallen = False
-        self.peak = wave.group(obs).strength()
-        logger.info(f"{wave.name}: Front holding at post={self.post or self.rally} strength={self.peak:.1f} needed={self.assault_strength():.1f} tick={obs.tick}")
-        return wave.hold(obs, self.post or self.rally)
+    def ready_to_march(self, obs: OpenRAObservation, wave: Wave) -> bool:
+        if wave.squad.actor_ids & self.lent or not wave.gathered(obs) or wave.group(obs).strength() < self.assault_strength():
+            return False
+        return all(other.launched for other in self.waves if other is not wave)
 
     def merge(self, obs: OpenRAObservation):
-        for absorber in sorted(self.waves, key=lambda wave: (wave is not self.front, not wave.launched)):
+        for absorber in sorted(self.waves, key=lambda wave: not wave.launched):
             if absorber not in self.waves:
                 continue
             anchor = absorber.group(obs).anchor()
-            for other in [wave for wave in self.waves if wave not in (absorber, self.front) and distance(wave.group(obs).anchor(), anchor) <= MERGE_RADIUS]:
+            for other in [wave for wave in self.waves if wave is not absorber and wave.launched == absorber.launched and distance(wave.group(obs).anchor(), anchor) <= MERGE_RADIUS]:
                 absorber.absorb(obs, other)
                 self.waves.remove(other)
 

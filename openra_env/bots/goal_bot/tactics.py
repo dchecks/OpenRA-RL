@@ -165,7 +165,7 @@ class Wave:
         self.muster = muster
         self.retreat: Router | None = None
         self.launched = False
-        self.fallen = False
+        self.staged = False
         self.strength = 0.0
         self.planned: Objective | None = None
         self.plan: Plan | None = None
@@ -196,7 +196,6 @@ class Wave:
         if self.launched:
             self.strength += other.group(obs).strength()
         self.squad.actor_ids |= other.squad.actor_ids
-        self.fallen = self.fallen and other.fallen
         logger.info(f"{self.name}: Joined by {other.name} units={len(other.squad.actor_ids)} squad={len(self.squad.actor_ids)} at={self.group(obs).anchor()} tick={obs.tick}")
 
     def station(self, muster: tuple[int, int]):
@@ -204,12 +203,13 @@ class Wave:
             self.muster = muster
             self.retreat = None
 
-    def hold(self, obs: OpenRAObservation, muster: tuple[int, int]) -> list[CommandModel]:
+    def hold(self, obs: OpenRAObservation, muster: tuple[int, int], excused: set[int]) -> list[CommandModel]:
         self.station(muster)
         self.launched = False
+        self.staged = False
         self.planned = None
         self.plan = None
-        return self.regroup(obs, self.squad.members(obs))
+        return self.regroup(obs, [member for member in self.squad.members(obs) if member.actor_id not in excused])
 
     def go(self, obs: OpenRAObservation, objective: Objective) -> list[CommandModel]:
         group = self.group(obs)
@@ -297,7 +297,7 @@ class Wave:
         commands = []
         for member in members:
             cell = cell_of(member)
-            if not self.errands.due(obs, member, errand, distance(cell, self.muster) <= GROUP_RADIUS):
+            if distance(cell, self.muster) <= GROUP_RADIUS or not self.errands.due(obs, member, errand, False):
                 continue
             step = self.toward_muster(obs, cell)
             if step is not None:
