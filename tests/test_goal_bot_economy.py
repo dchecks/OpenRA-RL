@@ -62,17 +62,16 @@ def test_storage_adds_a_silo_when_stored_ore_nears_capacity():
     assert bot.decide(stocked(1000, 2000).model_copy(update={"tick": 200})).commands == []
 
 
-def test_power_builds_the_advanced_power_plant_once_it_can():
-    # Requirement: the power goal builds the advanced power plant (twice the power) when the faction can, and the basic one until then.
-    bot = GoalBot()
-    bot.goals = [Power("power", 30, sites(BEST_POWER_PLANT))]
-    short = powered(100, 80)
+def test_power_uses_basic_plants_only_against_low_power_and_advanced_ones_for_headroom():
+    # Requirement: basic power plants are only built to get out of low power; the margin above that is kept with advanced power plants once they can be built.
+    def best_power() -> GoalBot:
+        bot = GoalBot()
+        bot.goals = [Power("power", 30, sites(BEST_POWER_PLANT))]
+        return bot
 
-    assert bot.decide(short).commands == [build("powr")]
-    assert GoalBot().decide(short.model_copy(update={"available_production": ALLIED_BASE + ["apwr"]})).commands == []
-    advanced = GoalBot()
-    advanced.goals = [Power("power", 30, sites(BEST_POWER_PLANT))]
-    assert advanced.decide(short.model_copy(update={"available_production": ALLIED_BASE + ["apwr"]})).commands == [build("apwr")]
+    assert best_power().decide(powered(100, 80)).commands == []
+    assert best_power().decide(powered(100, 120)).commands == [build("powr")]
+    assert best_power().decide(powered(100, 80).model_copy(update={"available_production": ALLIED_BASE + ["apwr"]})).commands == [build("apwr")]
 
 
 def test_income_is_measured_per_minute_over_the_last_few_minutes_of_earnings():

@@ -21,7 +21,9 @@ class Power(Headroom):
         self.margin = margin
 
     def achieved(self, obs: OpenRAObservation) -> bool:
-        return obs.economy.power_provided - obs.economy.power_drained >= self.margin
+        surplus = obs.economy.power_provided - obs.economy.power_drained
+        best_available = self.sites.item.types[0] in obs.available_production
+        return surplus >= self.margin or (surplus >= 0 and not best_available)
 
 
 class Storage(Headroom):

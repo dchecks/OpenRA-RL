@@ -56,7 +56,7 @@ def mapped(width: int, height: int, ore: tuple[tuple[int, int], ...] = (), explo
 
 async def planned() -> GoalBot:
     bot = GoalBot()
-    await bot.prepare(mapped(60, 60, ore=((45, 45), (46, 45))))
+    await bot.prepare(mapped(60, 60, ore=((45, 45), (46, 45), (10, 10), (11, 10))))
     return bot
 
 
@@ -241,3 +241,14 @@ async def test_lower_priority_goals_only_start_what_the_spare_money_covers():
     assert power_then_riflemen().decide(observed(available=ALLIED_BASE + ["e1"], cash=350)).commands == [build("powr")]
     assert power_then_riflemen().decide(observed(available=ALLIED_BASE + ["e1"], cash=950, production=(training,))).commands == [build("powr"), train("e1")]
     assert power_then_riflemen().decide(observed(available=ALLIED_BASE + ["e1"], cash=500, production=(training,))).commands == []
+
+
+async def test_the_ore_guard_watches_the_nearest_patch_outside_the_base():
+    # Requirement: the home guard already covers ore inside the base, so the ore guard takes the nearest patch outside the home area, and there is none when all ore is at home.
+    bot = await planned()
+    guard = next(goal for goal in bot.goals if goal.name == "guard_ore")
+
+    assert guard.area.center in [(10, 10), (11, 10)]
+    home_only = GoalBot()
+    await home_only.prepare(mapped(60, 60, ore=((45, 45), (46, 45))))
+    assert "guard_ore" not in [goal.name for goal in home_only.goals]
