@@ -12,7 +12,7 @@ from openra_env.bots.goal_bot.tactics import DEFENCE_RANGES, LONGEST_LEG, SAFETY
 from openra_env.models import ActionType, BuildingInfoModel, CommandModel, MapInfoModel, OpenRAObservation, PlayerInfoModel, UnitInfoModel
 from tests.test_goal_bot import CHANNELS
 
-SIZE = 40
+SIZE = 60
 ENEMY = "Multi1"
 PLAYERS = [PlayerInfoModel(internal_name="Multi0", relationship="self"), PlayerInfoModel(internal_name=ENEMY, relationship="enemy")]
 RIFLE_RANGE = 5 * 1024
@@ -40,7 +40,9 @@ def building(actor_id: int, kind: str, cell: tuple[int, int], hp: float = 1.0) -
 
 
 WAR_FACTORY_SEEN = building(900, "weap", (30, 20))
-FAR_WAR_FACTORY = building(900, "weap", (36, 20))
+FAR_WAR_FACTORY = building(900, "weap", (50, 20))
+RALLY = (15, 20)
+POST = (38, 20)
 
 
 def scene(tick: int = 100, units: tuple[UnitInfoModel, ...] = (), enemy_buildings: tuple[BuildingInfoModel, ...] = (), visible: tuple[tuple[int, int], ...] = (),
@@ -104,6 +106,17 @@ def first_attack(issued: list[list[CommandModel]]) -> list[CommandModel]:
     return next(commands for commands in issued if any(command.action == ActionType.ATTACK for command in commands))
 
 
+def targets(issued: list[list[CommandModel]], actor_id: int) -> list[tuple[int, int]]:
+    return [(command.target_x, command.target_y) for commands in issued for command in commands if command.actor_id == actor_id and command.action in MOVES]
+
+
+def massed() -> tuple[GoalBot, Attack, dict[int, tuple[int, int]]]:
+    bot, strike = striking(2)
+    positions = {1: (5, 20), 2: (6, 20), 3: (5, 20), 4: (6, 20)}
+    drive(bot, positions, 12, enemy_buildings=(FAR_WAR_FACTORY,))
+    return bot, strike, positions
+
+
 def test_routes_run_around_a_tesla_coils_range_in_short_straight_legs():
     # Requirement: a route past a Tesla coil never enters its weapon range plus safety margin when there is a way round,
     # and it is cut into waypoints no more than LONGEST_LEG apart whose straight legs never pass within the Tesla's weapon range.
@@ -120,80 +133,96 @@ def test_routes_run_around_a_tesla_coils_range_in_short_straight_legs():
     assert distance(legs[-1], (35, 20)) <= 2.0
 
 
-def test_a_wave_gathers_at_the_rally_point_and_closes_up_before_each_leg():
-    # Requirement: a full wave first gathers at a rally point on the way to its target, launches only once gathered,
-    # and the next leg only starts when every member has closed up on the current waypoint.
+def test_leaders_go_one_leg_ahead_of_stragglers_at_most_and_everyone_closes_up_at_the_end():
+    # Requirement: a wave gathers at the rally point first; on the march the leaders take the next leg as soon as they reach a waypoint,
+    # but wait there while anyone is still more than a leg behind, and every member closes up on the last waypoint before the wave moves on.
     bot, strike = striking(2)
     known = (FAR_WAR_FACTORY,)
 
-    assert bot.decide(scene(100, (rifleman(1, (5, 20)), rifleman(2, (6, 20))), known)).commands == [move(1, (15, 20)), move(2, (15, 20))]
-    assert bot.decide(scene(200, (rifleman(1, (15, 20)), rifleman(2, (14, 20))), known)).commands == [attack_move(1, (25, 20)), attack_move(2, (25, 20))]
-    assert bot.decide(scene(300, (rifleman(1, (25, 20)), rifleman(2, (17, 20), idle=False)), known)).commands == []
-    assert bot.decide(scene(400, (rifleman(1, (25, 20)), rifleman(2, (22, 20), idle=False)), known)).commands == [attack_move(1, (31, 20)), attack_move(2, (31, 20))]
-    assert bot.decide(scene(500, (rifleman(1, (31, 20)), rifleman(2, (31, 21))), known)).commands == [attack(1, 900), attack(2, 900)]
+    assert bot.decide(scene(100, (rifleman(1, (5, 20)), rifleman(2, (6, 20))), known)).commands == [move(1, RALLY), move(2, RALLY)]
+    assert bot.decide(scene(200, (rifleman(1, RALLY), rifleman(2, RALLY)), known)).commands == [attack_move(1, (25, 20)), attack_move(2, (25, 20))]
+    assert bot.decide(scene(300, (rifleman(1, (25, 20)), rifleman(2, (19, 20), idle=False)), known)).commands == [attack_move(1, (35, 20))]
+    assert bot.decide(scene(400, (rifleman(1, (35, 20)), rifleman(2, (20, 20), idle=False)), known)).commands == []
+    assert bot.decide(scene(500, (rifleman(1, (35, 20)), rifleman(2, (24, 20), idle=False)), known)).commands == [attack_move(1, (36, 20)), attack_move(2, (35, 20))]
+    assert bot.decide(scene(600, (rifleman(1, (36, 20)), rifleman(2, (35, 20))), known)).commands == [attack_move(2, (36, 20))]
+
+
+def test_waves_mass_at_the_forward_post_and_assault_together_once_two_waves_are_there():
+    # Requirement: a wave holds at the forward post, the last safe cell POST_STANDOFF short of the enemy, instead of attacking alone; waves only merge
+    # once they are actually together, and the massed front assaults as one army when it reaches two full waves' strength.
+    bot, strike = striking(2)
+    positions = {1: (5, 20), 2: (6, 20)}
+    issued = drive(bot, positions, 8, enemy_buildings=(FAR_WAR_FACTORY,))
+    assert (strike.post, [sorted(wave.squad.actor_ids) for wave in strike.waves], issued[-1]) == (POST, [[1, 2]], [])
+    assert strike.front is strike.waves[0] and all(distance(cell, POST) <= 4 for cell in positions.values())
+
+    positions.update({3: (5, 20), 4: (6, 20)})
+    issued = drive(bot, positions, 3, start=300, enemy_buildings=(FAR_WAR_FACTORY,))
+    assert [sorted(wave.squad.actor_ids) for wave in strike.waves] == [[1, 2], [3, 4]]
+    issued += drive(bot, positions, 6, start=400, enemy_buildings=(FAR_WAR_FACTORY,))
+    onward = [commands for commands in issued if any(command.target_x > POST[0] for command in commands)]
+    assert [sorted(command.actor_id for command in commands) for commands in onward[:1]] == [[1, 2, 3, 4]]
+    assert [sorted(wave.squad.actor_ids) for wave in strike.waves] == [[1, 2, 3, 4]]
 
 
 def test_the_assault_is_made_from_within_range_of_the_target_and_outside_defence_cover():
-    # Requirement: with a Tesla coil guarding the target, the wave goes round its cover and attacks from a reachable cell within its own range
+    # Requirement: with a Tesla coil guarding the target, the army goes round its cover and attacks from a reachable cell within its own range
     # of the target outside the Tesla's cover; no leg it is ordered along passes within the Tesla's weapon range.
     bot, strike = striking(2)
     tesla = building(700, "tsla", (25, 20))
-    start = {1: (5, 20), 2: (6, 20)}
+    start = {1: (5, 20), 2: (6, 20), 3: (5, 20), 4: (6, 20)}
     positions = dict(start)
 
-    issued = drive(bot, positions, 12, enemy_buildings=(WAR_FACTORY_SEEN, tesla))
+    issued = drive(bot, positions, 16, enemy_buildings=(WAR_FACTORY_SEEN, tesla))
 
-    assert first_attack(issued) == [attack(1, 900), attack(2, 900)]
+    assert first_attack(issued) == [attack(actor_id, 900) for actor_id in range(1, 5)]
     assert all(distance(cell, (30, 20)) <= RIFLE_REACH and not covered(cell, tesla) for cell in positions.values())
     assert not any(in_range(first, second, tesla) for first, second in travelled(start, issued))
 
 
-def test_a_defence_covering_every_approach_is_cleared_first_by_the_whole_wave():
-    # Requirement: when every cell in range of the target is covered, the wave takes the approach covered by the fewest, weakest defences
-    # and attacks that defence first with the whole wave, never passing within range of the other defences.
+def test_a_defence_covering_every_approach_is_cleared_first_by_the_whole_army():
+    # Requirement: when every cell in range of the target is covered, the army takes the approach covered by the fewest, weakest defences
+    # and attacks that defence first all together, never passing within range of the other defences.
     bot, strike = striking(2)
     tesla, pillbox = building(700, "tsla", (26, 20)), building(701, "pbox", (34, 20), hp=0.5)
-    known = (WAR_FACTORY_SEEN, tesla, pillbox)
-    start = {1: (5, 20), 2: (6, 20)}
+    start = {1: (5, 20), 2: (6, 20), 3: (5, 20), 4: (6, 20)}
     positions = dict(start)
 
-    issued = drive(bot, positions, 12, enemy_buildings=known)
+    issued = drive(bot, positions, 16, enemy_buildings=(WAR_FACTORY_SEEN, tesla, pillbox))
 
-    assert first_attack(issued) == [attack(1, 701), attack(2, 701)]
+    assert first_attack(issued) == [attack(actor_id, 701) for actor_id in range(1, 5)]
     assert all(distance(cell, (34, 20)) <= RIFLE_REACH and not covered(cell, tesla) for cell in positions.values())
     assert not any(in_range(first, second, tesla) for first, second in travelled(start, issued))
 
 
 def test_units_are_never_ordered_to_the_far_side_of_a_cliff():
-    # Requirement: a target behind a cliff is attacked from a reachable cell on the squad's side when one is in range; when none is,
+    # Requirement: a target behind a cliff is attacked from a reachable cell on the army's side when one is in range; when none is,
     # no unit is ordered across and the campaign gives the target up as unreachable.
     cliff = tuple((25, y) for y in range(SIZE))
     near, far = building(900, "weap", (28, 20)), building(901, "weap", (33, 20))
 
     bot, strike = striking(2)
-    issued = drive(bot, {1: (5, 20), 2: (6, 20)}, 4, enemy_buildings=(near,), walls=cliff)
-    assert first_attack(issued) == [attack(1, 900), attack(2, 900)]
-    assert all(cell[0] < 25 for commands in issued for cell in [(command.target_x, command.target_y) for command in commands if command.action in MOVES])
+    issued = drive(bot, {1: (5, 20), 2: (6, 20), 3: (5, 20), 4: (6, 20)}, 10, enemy_buildings=(near,), walls=cliff)
+    assert first_attack(issued) == [attack(actor_id, 900) for actor_id in range(1, 5)]
+    assert all(cell[0] < 25 for actor_id in range(1, 5) for cell in targets(issued, actor_id))
 
     bot, strike = striking(2)
-    issued = drive(bot, {1: (5, 20), 2: (6, 20)}, 4, enemy_buildings=(far,), walls=cliff)
+    issued = drive(bot, {1: (5, 20), 2: (6, 20), 3: (5, 20), 4: (6, 20)}, 10, enemy_buildings=(far,), walls=cliff)
     assert all(command.action == ActionType.MOVE and command.target_x < 25 for commands in issued for command in commands)
     assert strike.unreachable == {901}
 
 
 def test_a_replacement_waits_at_the_rally_and_goes_forward_only_with_the_next_wave():
-    # Requirement: a unit trained while a wave is out joins the next wave forming at the rally point instead of heading for the front alone,
-    # and that wave launches as a group once it is full.
-    bot, strike = striking(2)
-    known = (FAR_WAR_FACTORY,)
-    bot.decide(scene(100, (rifleman(1, (5, 20)), rifleman(2, (6, 20))), known))
-    bot.decide(scene(200, (rifleman(1, (15, 20)), rifleman(2, (14, 20))), known))
+    # Requirement: a unit trained while the army is out joins the next wave forming at the rally point instead of heading for the front alone,
+    # and that wave leaves as a group once it is full.
+    bot, strike, positions = massed()
+    positions[5] = (5, 20)
+    issued = drive(bot, positions, 3, start=500, enemy_buildings=(FAR_WAR_FACTORY,))
+    assert targets(issued, 5) == [RALLY]
 
-    assert bot.decide(scene(300, (rifleman(1, (25, 20)), rifleman(2, (25, 20)), rifleman(3, (5, 20))), known)).commands == [move(3, (15, 20)), attack_move(1, (31, 20)), attack_move(2, (31, 20))]
-    fighting = (rifleman(1, (31, 20), idle=False), rifleman(2, (31, 20), idle=False))
-    assert bot.decide(scene(400, fighting + (rifleman(3, (15, 20)),), known)).commands == [attack(1, 900), attack(2, 900)]
-    assert bot.decide(scene(500, fighting + (rifleman(3, (15, 20)), rifleman(4, (14, 20))), known)).commands == [attack_move(3, (25, 20)), attack_move(4, (25, 20))]
-    assert [sorted(wave.squad.actor_ids) for wave in strike.waves] == [[1, 2], [3, 4]]
+    positions[6] = (6, 20)
+    issued = drive(bot, positions, 3, start=600, enemy_buildings=(FAR_WAR_FACTORY,))
+    assert (targets(issued, 5), targets(issued, 6)) == ([(25, 20), (35, 20)], [RALLY, (25, 20), (35, 20)])
 
 
 def test_the_next_wave_is_trained_while_one_is_fighting():
@@ -201,31 +230,51 @@ def test_the_next_wave_is_trained_while_one_is_fighting():
     bot, strike = striking(2)
     bot.decide(scene(100, (rifleman(1, (5, 20)), rifleman(2, (6, 20))), (FAR_WAR_FACTORY,)))
 
-    assert CommandModel(action=ActionType.TRAIN, item_type="e1") in bot.decide(scene(200, (rifleman(1, (15, 20)), rifleman(2, (14, 20))), (FAR_WAR_FACTORY,), available=("e1",))).commands
+    assert CommandModel(action=ActionType.TRAIN, item_type="e1") in bot.decide(scene(200, (rifleman(1, RALLY), rifleman(2, RALLY)), (FAR_WAR_FACTORY,), available=("e1",))).commands
 
 
-def test_a_wave_below_half_strength_falls_back_to_staging_and_relaunches_with_the_next_wave():
-    # Requirement: a wave that drops below half the strength it launched with pulls back to its staging point; the next wave travels there as a group,
-    # the survivors take it in, and the combined wave relaunches.
+def test_a_beaten_front_falls_back_to_the_forward_post_and_a_wave_on_its_way_keeps_coming_to_join_it():
+    # Requirement: an army that drops below half the strength it launched with pulls back to the forward post, not home; only that army's orders change,
+    # so a wave on its way keeps heading for the post, joins the survivors there, and the front holds until it is back to assault strength.
+    bot, strike, positions = massed()
+    positions.update({5: (5, 20), 6: (6, 20)})
+    drive(bot, positions, 2, start=500, enemy_buildings=(FAR_WAR_FACTORY,))
+    assert positions[5] == (25, 20)
+
+    survivors = (rifleman(1, positions[1], idle=False, hp=0.9), rifleman(5, positions[5]), rifleman(6, positions[6]))
+    assert bot.decide(scene(600, survivors, (FAR_WAR_FACTORY,))).commands == [move(1, POST), attack_move(5, (35, 20)), attack_move(6, (35, 20))]
+
+    positions = {1: POST, 5: (35, 20), 6: (35, 20)}
+    issued = drive(bot, positions, 4, start=700, enemy_buildings=(FAR_WAR_FACTORY,))
+    assert [sorted(wave.squad.actor_ids) for wave in strike.waves] == [[1, 5, 6]]
+    assert strike.front is strike.waves[0] and not strike.front.launched
+    assert all(command.target_x <= POST[0] for commands in issued for command in commands)
+
+
+def test_a_wave_beaten_on_its_way_falls_back_alone_and_leaves_the_army_attacking():
+    # Requirement: a wave that drops below half strength on its way to the post falls back to the nearer of the post and the rally,
+    # and that decision changes no other group's orders: the army at the front keeps attacking its target.
+    bot, strike, positions = massed()
+    positions.update({5: (5, 20), 6: (6, 20)})
+    drive(bot, positions, 2, start=500, enemy_buildings=(FAR_WAR_FACTORY,))
+    army = tuple(rifleman(actor_id, positions[actor_id], idle=False) for actor_id in range(1, 5))
+
+    assert bot.decide(scene(600, army + (rifleman(6, (25, 20), hp=0.9),), (FAR_WAR_FACTORY,))).commands == [move(6, RALLY)]
+    assert (strike.front.launched, strike.front.plan.objective.actor_id) == (True, 900)
+
+
+def test_a_front_beaten_while_holding_the_forward_post_falls_back_to_the_rally():
+    # Requirement: if the army holding the forward post loses half its strength there, the post is lost and it falls back to the rally point.
     bot, strike = striking(2)
-    known = (FAR_WAR_FACTORY,)
-    bot.decide(scene(100, (rifleman(1, (5, 20)), rifleman(2, (6, 20))), known))
-    bot.decide(scene(200, (rifleman(1, (15, 20)), rifleman(2, (15, 20))), known))
-    bot.decide(scene(300, (rifleman(1, (25, 20)), rifleman(2, (25, 20))), known))
-    bot.decide(scene(400, (rifleman(1, (31, 20)), rifleman(2, (31, 20))), known))
-    survivor = rifleman(1, (32, 20), idle=False, hp=0.9)
+    positions = {1: (5, 20), 2: (6, 20)}
+    drive(bot, positions, 8, enemy_buildings=(FAR_WAR_FACTORY,))
 
-    assert bot.decide(scene(500, (survivor, rifleman(3, (5, 20))), known)).commands == [move(3, (15, 20)), move(1, (31, 20))]
-    survivor = rifleman(1, (31, 20), hp=0.9)
-    assert bot.decide(scene(600, (survivor, rifleman(3, (15, 20)), rifleman(4, (15, 20))), known)).commands == [attack_move(3, (25, 20)), attack_move(4, (25, 20))]
-    assert bot.decide(scene(700, (survivor, rifleman(3, (25, 20)), rifleman(4, (25, 20))), known)).commands == [attack_move(3, (29, 20)), attack_move(4, (29, 20))]
-    bot.decide(scene(800, (survivor, rifleman(3, (29, 20)), rifleman(4, (29, 20))), known))
-    assert [sorted(wave.squad.actor_ids) for wave in strike.waves] == [[1, 3, 4]]
-    assert bot.decide(scene(900, (survivor, rifleman(3, (29, 20)), rifleman(4, (29, 20))), known)).commands == [attack(1, 900), attack(3, 900), attack(4, 900)]
+    assert bot.decide(scene(300, (rifleman(1, POST, hp=0.9),), (FAR_WAR_FACTORY,))).commands == [move(1, (28, 20))]
+    assert strike.post == RALLY
 
 
 def test_the_campaign_takes_targets_in_priority_order_then_nearest_and_ends_only_when_the_base_is_gone():
-    # Requirement: when its target falls the campaign locks onto the next known building, listed types first in priority order, then the nearest to the squad;
+    # Requirement: when its target falls the campaign locks onto the next known building, listed types first in priority order, then the nearest to the army;
     # it is achieved only when no known enemy building is left and the enemy start position has been seen empty.
     bot, strike = striking(2, (WAR_FACTORY, BARRACKS))
     weap, tent, power, silo = building(900, "weap", (30, 10)), building(901, "tent", (20, 30)), building(902, "powr", (10, 30)), building(903, "silo", (35, 35))
@@ -246,12 +295,12 @@ def test_the_campaign_takes_targets_in_priority_order_then_nearest_and_ends_only
 
 
 def test_with_no_building_left_in_sight_the_campaign_sweeps_the_enemy_start_position():
-    # Requirement: once the known buildings are gone the wave sweeps the start position of the base it found, and the campaign ends when it gets there and finds it empty.
+    # Requirement: once the known buildings are gone the army sweeps the start position of the base it found, and the campaign ends when it gets there and finds it empty.
     bot, strike = striking(1)
     bot.intel.enemy_spawns = [(36, 36), (5, 35)]
-    bot.decide(scene(100, (rifleman(1, (20, 20)),), (building(902, "tent", (30, 30)),)))
+    bot.decide(scene(100, (rifleman(1, (20, 20)), rifleman(2, (20, 20))), (building(902, "tent", (30, 30)),)))
 
-    issued = drive(bot, {1: (20, 20)}, 8, start=200, visible=((30, 30),))
+    issued = drive(bot, {1: (20, 20), 2: (20, 20)}, 12, start=200, visible=((30, 30),))
 
-    assert distance([cell for commands in issued for cell in [(command.target_x, command.target_y) for command in commands]][-1], (36, 36)) <= SWEEP_REACH
+    assert distance(targets(issued, 1)[-1], (36, 36)) <= SWEEP_REACH
     assert "strike" in bot.achieved

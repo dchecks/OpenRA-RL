@@ -19,6 +19,7 @@ BUILDING_CELLS = ((0, 0),) + NEIGHBOURS
 GROUP_RADIUS = 4
 LONGEST_LEG = 10
 RALLY_DISTANCE = 10
+POST_STANDOFF = 12
 SWEEP_REACH = 4.0
 
 
@@ -60,6 +61,7 @@ class Objective:
 class Plan:
     def __init__(self, objective: Objective, path: list[tuple[int, int]], router: Router, threats: ThreatMap):
         self.objective = objective
+        self.path = path
         self.assault = path[-1]
         staging = max((index for index, cell in enumerate(path) if not threats.covering(cell)), default=0)
         self.staging = path[staging]
@@ -74,8 +76,8 @@ class Plan:
 class Battlefield:
     def __init__(self, intel: Intel, obs: OpenRAObservation):
         self.view = intel.view
-        buildings = list(intel.enemy_buildings.values()) + obs.buildings
-        self.blocked = {(building.cell_x + dx, building.cell_y + dy) for building in buildings for dx, dy in BUILDING_CELLS}
+        self.enemy = list(intel.enemy_buildings.values())
+        self.blocked = {(building.cell_x + dx, building.cell_y + dy) for building in self.enemy + obs.buildings for dx, dy in BUILDING_CELLS}
         self.threats = ThreatMap([building for building in intel.enemy_buildings.values() if building.type in DEFENCE_RANGES])
 
     def router(self, source: tuple[int, int]) -> Router:
@@ -85,6 +87,14 @@ class Battlefield:
         router = self.router(start)
         path = router.path(router.nearest(toward))
         return path[min(RALLY_DISTANCE, len(path) // 2)]
+
+    def post(self, start: tuple[int, int], objective: Objective) -> tuple[int, int]:
+        plan = self.plan(start, objective, objective.reach)
+        if plan is None:
+            return start
+        spots = [(building.cell_x, building.cell_y) for building in self.enemy] + [objective.cell]
+        safe = [cell for cell in plan.path if not self.threats.covering(cell) and all(distance(cell, spot) >= POST_STANDOFF for spot in spots)]
+        return safe[-1] if safe else start
 
     def plan(self, start: tuple[int, int], objective: Objective, reach: float) -> Plan | None:
         router = self.router(start)
@@ -140,23 +150,17 @@ class Wave:
         self.plan: Plan | None = None
         self.plans = 0
         self.leg = 0
+        self.progress: dict[int, int] = {}
         self.errands: dict[int, str] = {}
 
-    def orders(self, obs: OpenRAObservation, objective: Objective) -> list[CommandModel]:
-        members = self.squad.members(obs)
-        group = Group(members)
-        if not self.launched:
-            if self.fallen or not group.around(self.muster):
-                return self.regroup(obs, members)
-            self.launch(obs, group)
-        if group.strength() < self.strength / 2:
-            self.fall_back(obs, group)
-            return self.regroup(obs, members)
-        if not objective.same(self.planned):
-            self.replan(obs, group, objective)
-        if self.plan is None:
-            return []
-        return self.advance(obs, group)
+    def group(self, obs: OpenRAObservation) -> Group:
+        return Group(self.squad.members(obs))
+
+    def gathered(self, obs: OpenRAObservation) -> bool:
+        return self.group(obs).around(self.muster)
+
+    def beaten(self, obs: OpenRAObservation) -> bool:
+        return self.launched and self.group(obs).strength() < self.strength / 2
 
     def arrived(self, objective: Objective) -> bool:
         return self.launched and self.plan is not None and self.plan.objective.same(objective) and self.leg == len(self.plan.legs)
@@ -169,22 +173,35 @@ class Wave:
         self.retreat = None
 
     def absorb(self, obs: OpenRAObservation, other: "Wave"):
+        if self.launched:
+            self.strength += other.group(obs).strength()
         self.squad.actor_ids |= other.squad.actor_ids
-        self.fallen = False
-        logger.info(f"{self.name}: Reinforced by {other.name} units={len(other.squad.actor_ids)} squad={len(self.squad.actor_ids)} at={self.muster} tick={obs.tick}")
+        self.fallen = self.fallen and other.fallen
+        logger.info(f"{self.name}: Joined by {other.name} units={len(other.squad.actor_ids)} squad={len(self.squad.actor_ids)} at={self.group(obs).anchor()} tick={obs.tick}")
 
-    def launch(self, obs: OpenRAObservation, group: Group):
-        self.launched = True
-        self.strength = group.strength()
-        self.planned = None
-        logger.info(f"{self.name}: Launching from={self.muster} squad={len(group.members)} strength={self.strength:.1f} tick={obs.tick}")
+    def station(self, muster: tuple[int, int]):
+        if muster != self.muster:
+            self.muster = muster
+            self.retreat = None
 
-    def fall_back(self, obs: OpenRAObservation, group: Group):
-        logger.info(f"{self.name}: Falling back strength={group.strength():.1f} launched_with={self.strength:.1f} squad={len(group.members)} to={self.muster} tick={obs.tick}")
+    def hold(self, obs: OpenRAObservation, muster: tuple[int, int]) -> list[CommandModel]:
+        self.station(muster)
         self.launched = False
-        self.fallen = True
         self.planned = None
         self.plan = None
+        return self.regroup(obs, self.squad.members(obs))
+
+    def go(self, obs: OpenRAObservation, objective: Objective) -> list[CommandModel]:
+        group = self.group(obs)
+        if not self.launched:
+            self.launched = True
+            self.strength = group.strength()
+            logger.info(f"{self.name}: Launching from={self.muster} toward={objective.cell} id={objective.actor_id} squad={len(group.members)} strength={self.strength:.1f} tick={obs.tick}")
+        if not objective.same(self.planned):
+            self.replan(obs, group, objective)
+        if self.plan is None:
+            return []
+        return self.advance(obs, group)
 
     def replan(self, obs: OpenRAObservation, group: Group, objective: Objective):
         start = group.anchor()
@@ -192,6 +209,7 @@ class Wave:
         self.plan = Battlefield(self.intel, obs).plan(start, objective, group.reach())
         self.plans += 1
         self.leg = 0
+        self.progress = {}
         if self.plan is None:
             logger.info(f"{self.name}: No reachable position objective={objective.cell} id={objective.actor_id} reach={objective.reach:.1f} from={start} tick={obs.tick}")
             return
@@ -203,25 +221,39 @@ class Wave:
 
     def advance(self, obs: OpenRAObservation, group: Group) -> list[CommandModel]:
         plan = self.plan
-        if self.leg < len(plan.legs) and group.around(plan.legs[self.leg]):
-            reached = plan.legs[self.leg]
-            self.leg += 1
-            logger.info(f"{self.name}: Leg reached at={reached} leg={self.leg}/{len(plan.legs)} squad={len(group.members)} tick={obs.tick}")
-            if reached == plan.staging:
-                self.muster = reached
-                self.retreat = None
-                logger.info(f"{self.name}: Staged at={reached} objective={plan.objective.cell} id={plan.objective.actor_id} tick={obs.tick}")
-            if self.leg == len(plan.legs):
-                logger.info(f"{self.name}: Assaulting id={plan.objective.actor_id} at={plan.objective.cell} from={plan.assault} squad={len(group.members)} tick={obs.tick}")
+        if self.leg < len(plan.legs):
+            self.track(obs, group)
         if self.leg == len(plan.legs):
             return self.assault(obs, group)
-        waypoint = plan.legs[self.leg]
-        errand = f"leg {self.plans}.{self.leg}"
         commands = []
         for member in group.members:
+            step = min(self.progress[member.actor_id] + 1, self.leg)
+            waypoint = plan.legs[step]
+            errand = f"leg {self.plans}.{step}"
             if self.due(obs, member, errand, distance(cell_of(member), waypoint) <= GROUP_RADIUS):
                 commands += self.send(obs, member, errand, CommandModel(action=ActionType.ATTACK_MOVE, actor_id=member.actor_id, target_x=waypoint[0], target_y=waypoint[1]))
         return commands
+
+    def track(self, obs: OpenRAObservation, group: Group):
+        plan = self.plan
+        for member in group.members:
+            reached = self.progress.get(member.actor_id, self.leg - 1)
+            if reached + 1 < len(plan.legs) and distance(cell_of(member), plan.legs[reached + 1]) <= GROUP_RADIUS:
+                reached += 1
+            self.progress[member.actor_id] = reached
+        progress = [self.progress[member.actor_id] for member in group.members]
+        waypoint = plan.legs[self.leg]
+        slack = 0 if waypoint in (plan.staging, plan.assault) else 1
+        if max(progress) < self.leg or min(progress) < self.leg - slack:
+            return
+        self.leg += 1
+        logger.info(f"{self.name}: Leg reached at={waypoint} leg={self.leg}/{len(plan.legs)} squad={len(group.members)} behind={sum(1 for reached in progress if reached < self.leg - 1)} tick={obs.tick}")
+        if waypoint == plan.staging and self.leg < len(plan.legs):
+            logger.info(f"{self.name}: Staged at={waypoint} objective={plan.objective.cell} id={plan.objective.actor_id} tick={obs.tick}")
+        if self.leg == len(plan.legs) and plan.objective.actor_id == 0:
+            logger.info(f"{self.name}: Arrived near={plan.objective.cell} at={plan.assault} squad={len(group.members)} tick={obs.tick}")
+        elif self.leg == len(plan.legs):
+            logger.info(f"{self.name}: Assaulting id={plan.objective.actor_id} at={plan.objective.cell} from={plan.assault} squad={len(group.members)} tick={obs.tick}")
 
     def assault(self, obs: OpenRAObservation, group: Group) -> list[CommandModel]:
         objective = self.plan.objective

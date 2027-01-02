@@ -42,7 +42,9 @@ class Router:
         return min(self.costs, key=lambda reached: (distance(reached, cell), self.costs[reached]))
 
     def entry(self, cell: tuple[int, int]) -> tuple[int, int] | None:
-        around = [cell] + [(cell[0] + dx, cell[1] + dy) for dx, dy in NEIGHBOURS]
+        if cell in self.costs:
+            return cell
+        around = [(cell[0] + dx, cell[1] + dy) for dx, dy in NEIGHBOURS]
         return min((option for option in around if option in self.costs), key=lambda option: self.costs[option], default=None)
 
     def path(self, cell: tuple[int, int]) -> list[tuple[int, int]]:
