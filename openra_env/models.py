@@ -182,6 +182,26 @@ class PlayerInfoModel(Action):
     is_bot: bool = Field(default=False, description="Whether the player is an AI")
 
 
+class AttackModel(Action):
+    attacker_id: int = Field(default=0, description="Actor that fired, 0 when it was not visible")
+    attacker_type: str = Field(default="", description="Actor type that fired, empty when it was not visible")
+    attacker_owner: str = Field(default="", description="Internal name of the attacker's owner, empty when it was not visible")
+    attacker_cell_x: int = Field(default=0, description="Attacker cell X when it fired, 0 when it was not visible")
+    attacker_cell_y: int = Field(default=0, description="Attacker cell Y when it fired, 0 when it was not visible")
+    attacker_visible: bool = Field(default=False, description="Whether the player could see the attacker when it fired")
+    target_id: int = Field(default=0, description="Actor shot at, 0 for attacks on the ground or when it was not visible")
+    target_type: str = Field(default="", description="Actor type shot at, empty for attacks on the ground or when it was not visible")
+    target_owner: str = Field(default="", description="Internal name of the target's owner, empty for attacks on the ground or when it was not visible")
+    target_cell_x: int = Field(default=0, description="Target cell X when the shot was fired, 0 when it was not visible")
+    target_cell_y: int = Field(default=0, description="Target cell Y when the shot was fired, 0 when it was not visible")
+    target_visible: bool = Field(default=False, description="Whether the player could see the target, or for attacks on the ground the impact cell, when the shot was fired")
+    weapon: str = Field(default="", description="Weapon name from the rules, e.g. '155mm'")
+    impact_cell_x: int = Field(default=0, description="Cell X the shot is aimed at, 0 when the target was not visible")
+    impact_cell_y: int = Field(default=0, description="Cell Y the shot is aimed at, 0 when the target was not visible")
+    lands_in_ticks: int = Field(default=0, description="Estimated ticks from firing until impact, 0 for instant hits or when the target was not visible")
+    tick: int = Field(default=0, description="Game tick the shot was fired")
+
+
 class OpenRAObservation(Observation):
     """Observation returned from the OpenRA environment each step.
 
@@ -203,6 +223,7 @@ class OpenRAObservation(Observation):
         default_factory=list, description="Actor types available for production"
     )
     players: List[PlayerInfoModel] = Field(default_factory=list, description="Players in the game")
+    attacks: List[AttackModel] = Field(default_factory=list, description="Shots fired since the previous observation where the attacker or the target was visible")
     result: str = Field(default="", description="Game result: 'win', 'lose', 'draw', or ''")
 
     # Spatial map tensor (base64-encoded float32 array for JSON transport)

@@ -276,6 +276,25 @@ class TestObservationToDict:
         d = observation_to_dict(obs)
         assert d["economy"]["earned"] == 1400
 
+    def test_attacks_carry_both_ends_as_cells(self):
+        # Requirement: each attack the player can see carries attacker, target, weapon and impact as cell coordinates, with the time to impact and the tick it was fired.
+        obs = self._make_observation()
+        obs.attacks.add(attacker_id=300, attacker_type="arty", attacker_owner="Multi0", attacker_x=40, attacker_y=42, attacker_visible=True, target_id=120, target_type="e1", target_owner="Multi1", target_x=10, target_y=12, target_visible=True, weapon="155mm", impact_x=10, impact_y=12, lands_in_ticks=18, tick=500)
+        d = observation_to_dict(obs)
+        assert d["attacks"] == [{
+            "attacker_id": 300, "attacker_type": "arty", "attacker_owner": "Multi0", "attacker_cell_x": 40, "attacker_cell_y": 42, "attacker_visible": True,
+            "target_id": 120, "target_type": "e1", "target_owner": "Multi1", "target_cell_x": 10, "target_cell_y": 12, "target_visible": True,
+            "weapon": "155mm", "impact_cell_x": 10, "impact_cell_y": 12, "lands_in_ticks": 18, "tick": 500,
+        }]
+
+    def test_attack_from_a_hidden_attacker_leaves_the_attacker_empty(self):
+        # Requirement: a shot from an attacker the player cannot see shows only the target and impact, never where the attacker is.
+        obs = self._make_observation()
+        obs.attacks.add(target_id=120, target_type="e1", target_owner="Multi1", target_x=10, target_y=12, target_visible=True, weapon="155mm", impact_x=10, impact_y=12, lands_in_ticks=18, tick=500)
+        attack = observation_to_dict(obs)["attacks"][0]
+        assert (attack["attacker_visible"], attack["attacker_id"], attack["attacker_type"], attack["attacker_owner"], attack["attacker_cell_x"], attack["attacker_cell_y"]) == (False, 0, "", "", 0, 0)
+        assert (attack["target_id"], attack["impact_cell_x"], attack["impact_cell_y"]) == (120, 10, 12)
+
     def test_available_production(self):
         obs = self._make_observation(available_production=["e1", "e3", "1tnk"])
         d = observation_to_dict(obs)

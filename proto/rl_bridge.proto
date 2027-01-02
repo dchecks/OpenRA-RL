@@ -66,6 +66,7 @@ message GameObservation {
   int32 actual_ticks_advanced = 20; // ticks actually advanced (may be < requested)
 
   repeated RlPlayerInfo players = 21;
+  repeated RlAttack attacks = 22;
 }
 
 message RlPlayerInfo {
@@ -75,6 +76,26 @@ message RlPlayerInfo {
   string relationship = 4;
   bool is_bot = 5;
   string internal_name = 6;
+}
+
+message RlAttack {
+  int32 attacker_id = 1;
+  string attacker_type = 2;
+  string attacker_owner = 3;     // player internal name
+  int32 attacker_x = 4;          // cell
+  int32 attacker_y = 5;
+  bool attacker_visible = 6;
+  int32 target_id = 7;           // 0 for attacks on the ground
+  string target_type = 8;
+  string target_owner = 9;
+  int32 target_x = 10;
+  int32 target_y = 11;
+  bool target_visible = 12;
+  string weapon = 13;
+  int32 impact_x = 14;
+  int32 impact_y = 15;
+  int32 lands_in_ticks = 16;
+  int32 tick = 17;
 }
 
 message RlEconomy {

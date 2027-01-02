@@ -34,6 +34,7 @@ from openra_env.naming import describe
 from openra_env.opponent_intel import get_opponent_profile, get_opponent_summary
 from openra_env.models import (
     ActionType,
+    AttackModel,
     BuildingInfoModel,
     CommandModel,
     EconomyInfo,
@@ -3229,6 +3230,7 @@ class OpenRAEnvironment(MCPEnvironment):
             map_info=MapInfoModel(**obs_dict["map_info"]),
             available_production=obs_dict.get("available_production", []),
             players=[PlayerInfoModel(**p) for p in obs_dict.get("players", [])],
+            attacks=[AttackModel(**a) for a in obs_dict.get("attacks", [])],
             done=obs_dict["done"],
             reward=reward,
             result=obs_dict.get("result", ""),

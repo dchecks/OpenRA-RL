@@ -12,6 +12,7 @@ from openenv.core.env_client import EnvClient
 from websockets.asyncio.client import connect as ws_connect
 
 from openra_env.models import (
+    AttackModel,
     BuildingInfoModel,
     EconomyInfo,
     MapInfoModel,
@@ -97,6 +98,7 @@ class OpenRAEnv(EnvClient[OpenRAAction, OpenRAObservation, OpenRAState]):
             map_info=MapInfoModel(**obs_data.get("map_info", {})),
             available_production=obs_data.get("available_production", []),
             players=[PlayerInfoModel(**p) for p in obs_data.get("players", [])],
+            attacks=[AttackModel(**a) for a in obs_data.get("attacks", [])],
             done=obs_data.get("done", False),
             reward=obs_data.get("reward"),
             result=obs_data.get("result", ""),

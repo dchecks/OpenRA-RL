@@ -346,6 +346,28 @@ def observation_to_dict(obs: rl_bridge_pb2.GameObservation) -> dict:
             {"name": p.name, "internal_name": p.internal_name, "team": p.team, "faction": p.faction, "side": RA_FACTIONS.get(p.faction, {}).get("side", ""), "relationship": p.relationship, "is_bot": p.is_bot}
             for p in obs.players
         ],
+        "attacks": [
+            {
+                "attacker_id": a.attacker_id,
+                "attacker_type": a.attacker_type,
+                "attacker_owner": a.attacker_owner,
+                "attacker_cell_x": a.attacker_x,
+                "attacker_cell_y": a.attacker_y,
+                "attacker_visible": a.attacker_visible,
+                "target_id": a.target_id,
+                "target_type": a.target_type,
+                "target_owner": a.target_owner,
+                "target_cell_x": a.target_x,
+                "target_cell_y": a.target_y,
+                "target_visible": a.target_visible,
+                "weapon": a.weapon,
+                "impact_cell_x": a.impact_x,
+                "impact_cell_y": a.impact_y,
+                "lands_in_ticks": a.lands_in_ticks,
+                "tick": a.tick,
+            }
+            for a in obs.attacks
+        ],
     }
 
 

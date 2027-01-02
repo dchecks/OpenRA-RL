@@ -4,6 +4,7 @@ import pytest
 
 from openra_env.models import (
     ActionType,
+    AttackModel,
     BuildingInfoModel,
     CommandModel,
     EconomyInfo,
@@ -299,6 +300,17 @@ class TestOpenRAObservation:
         restored = OpenRAObservation(**OpenRAObservation(map_info=MapInfoModel(spawn_points=spawn_points), economy=EconomyInfo(earned=1400)).model_dump())
         assert restored.map_info.spawn_points == spawn_points
         assert restored.economy.earned == 1400
+
+    def test_observation_carries_attacks(self):
+        # Requirement: bots see the attacks the player could see since the previous observation, defaulting to none; a hidden attacker's fields are empty.
+        assert OpenRAObservation().attacks == []
+        assert AttackModel(target_id=120, target_visible=True, weapon="155mm").attacker_visible is False
+        attacks = [
+            AttackModel(attacker_id=300, attacker_type="arty", attacker_owner="Multi0", attacker_cell_x=40, attacker_cell_y=42, attacker_visible=True, target_id=120, target_type="e1", target_owner="Multi1", target_cell_x=10, target_cell_y=12, target_visible=True, weapon="155mm", impact_cell_x=10, impact_cell_y=12, lands_in_ticks=18, tick=500),
+            AttackModel(target_id=120, target_type="e1", target_owner="Multi1", target_cell_x=10, target_cell_y=12, target_visible=True, weapon="155mm", impact_cell_x=10, impact_cell_y=12, lands_in_ticks=18, tick=510),
+        ]
+        restored = OpenRAObservation(**OpenRAObservation(attacks=attacks).model_dump())
+        assert restored.attacks == attacks
 
 
 class TestOpenRAState:

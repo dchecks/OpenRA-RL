@@ -8,7 +8,7 @@ from openenv.core.env_server.serialization import serialize_observation
 
 from openra_env.client import OpenRAEnv
 from openra_env.generated import rl_bridge_pb2
-from openra_env.models import ActionType, CommandModel, PlayerInfoModel, SpawnPointModel
+from openra_env.models import ActionType, AttackModel, CommandModel, PlayerInfoModel, SpawnPointModel
 from openra_env.server.attached_environment import AttachedOpenRAEnvironment
 
 
@@ -79,6 +79,38 @@ def test_bot_observation_carries_spawn_points_and_earned_credits(MockBridge, Moc
 
     assert result.observation.map_info.spawn_points == [SpawnPointModel(cell_x=10, cell_y=12), SpawnPointModel(cell_x=50, cell_y=52)]
     assert result.observation.economy.earned == 750
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_bot_observation_carries_attacks_with_hidden_attackers_left_empty(MockBridge, MockProcess):
+    # Requirement: a lobby bot sees the shots fired at its units as soon as they are fired, with the impact cell and time to impact; a shooter it cannot see stays empty.
+    env = _attached_env()
+    first_look = _first_look()
+    first_look.attacks.add(target_id=120, target_type="mcv", target_owner="Multi1", target_x=10, target_y=12, target_visible=True, weapon="155mm", impact_x=10, impact_y=12, lands_in_ticks=18, tick=1)
+    env._bridge.observe.return_value = first_look
+
+    result = OpenRAEnv(base_url="http://localhost:8000")._parse_result(serialize_observation(env.reset()))
+
+    assert result.observation.attacks == [
+        AttackModel(target_id=120, target_type="mcv", target_owner="Multi1", target_cell_x=10, target_cell_y=12, target_visible=True, weapon="155mm", impact_cell_x=10, impact_cell_y=12, lands_in_ticks=18, tick=1),
+    ]
+
+
+@patch("openra_env.server.openra_environment.OpenRAProcessManager")
+@patch("openra_env.server.openra_environment.BridgeClient")
+def test_bot_observation_carries_third_party_attacks_with_both_owners(MockBridge, MockProcess):
+    # Requirement: a lobby bot sees fights between other players it can see, with both owners filled in so it can tell who is harming whom.
+    env = _attached_env()
+    first_look = _first_look()
+    first_look.attacks.add(attacker_id=300, attacker_type="2tnk", attacker_owner="Multi0", attacker_x=40, attacker_y=42, attacker_visible=True, target_id=400, target_type="3tnk", target_owner="Multi2", target_x=44, target_y=42, target_visible=True, weapon="90mm", impact_x=44, impact_y=42, lands_in_ticks=2, tick=1)
+    env._bridge.observe.return_value = first_look
+
+    result = OpenRAEnv(base_url="http://localhost:8000")._parse_result(serialize_observation(env.reset()))
+
+    attack = result.observation.attacks[0]
+    assert (attack.attacker_owner, attack.attacker_id, attack.attacker_cell_x, attack.attacker_cell_y) == ("Multi0", 300, 40, 42)
+    assert (attack.target_owner, attack.target_id, attack.target_cell_x, attack.target_cell_y) == ("Multi2", 400, 44, 42)
 
 
 @patch("openra_env.server.openra_environment.OpenRAProcessManager")
