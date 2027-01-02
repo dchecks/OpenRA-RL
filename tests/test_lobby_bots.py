@@ -459,6 +459,57 @@ def test_bot_code_saved_mid_game_replaces_the_running_code_and_keeps_its_state(t
             del sys.modules[name]
 
 
+HOT_HELPER_BOT_SOURCE = '''from openra_env.bots.base import ObservationBot
+from openra_env.models import ActionType, CommandModel, OpenRAAction
+
+from hotbot.alpha import Helper
+
+
+class HotBot(ObservationBot):
+
+    @classmethod
+    def lobby_name(cls) -> str:
+        return "Hot"
+
+    def __init__(self):
+        self.helpers = [Helper()]
+
+    def decide(self, obs) -> OpenRAAction:
+        return OpenRAAction(commands=[CommandModel(action=self.helpers[0].action())])
+'''
+
+
+def test_a_reload_follows_imports_between_files_and_moves_held_objects_onto_the_new_code(tmp_path, monkeypatch):
+    # Requirement: a save that makes one file import a new name from a file later in the alphabet still reloads, and objects the bot already
+    # holds (its goals, intel, items) run the new code afterwards, not just the bot class.
+    import importlib
+
+    from openra_env.bots import base
+
+    folder = tmp_path / "hotbot"
+    folder.mkdir()
+    (folder / "hotbot.py").write_text(HOT_HELPER_BOT_SOURCE)
+    alpha, zeta = folder / "alpha.py", folder / "zeta.py"
+    alpha.write_text("from openra_env.models import ActionType\n\n\nclass Helper:\n    def action(self):\n        return ActionType.NO_OP\n")
+    zeta.write_text("")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(base, "RELOAD_CHECK_SECONDS", 0)
+    try:
+        bot = importlib.import_module("hotbot.hotbot").HotBot()
+        importlib.import_module("hotbot.zeta")
+        reloader = base.BotReloader(bot)
+
+        zeta.write_text("from openra_env.models import ActionType\n\nCHOSEN = ActionType.DEPLOY\n")
+        alpha.write_text("from hotbot.zeta import CHOSEN\n\n\nclass Helper:\n    def action(self):\n        return CHOSEN\n")
+        for changed in (alpha, zeta):
+            os.utime(changed, (changed.stat().st_atime, changed.stat().st_mtime + 10))
+        assert reloader.reload(bot) is True
+        assert bot.decide(None).commands[0].action == ActionType.DEPLOY
+    finally:
+        for name in [name for name in sys.modules if name == "hotbot" or name.startswith("hotbot.")]:
+            del sys.modules[name]
+
+
 class FailingOnceBot(ObservationBot):
 
     @classmethod

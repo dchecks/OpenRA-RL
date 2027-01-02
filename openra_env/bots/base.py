@@ -4,6 +4,7 @@ import logging
 import sys
 import time
 from abc import ABC, abstractmethod
+from collections import deque
 from pathlib import Path
 
 from openra_env.client import OpenRAEnv
@@ -59,14 +60,48 @@ class BotReloader:
         modules = sorted(name for name in sys.modules if name.startswith(f"{self.package}.") and name != self.entry) + [self.entry]
         logger.info(f"{class_name}: Code changed in {self.folder}, reloading modules={modules}")
         try:
-            for module_name in modules:
-                importlib.reload(sys.modules[module_name])
-            bot.__class__ = vars(sys.modules[self.entry])[class_name]
+            self.reload_modules(modules)
         except Exception:
             logger.exception(f"{class_name}: Reload failed, still playing the previous code")
             return False
-        logger.info(f"{class_name}: Reloaded, playing the new code")
+        rebound = self.rebind(bot)
+        logger.info(f"{class_name}: Reloaded, playing the new code objects_rebound={rebound}")
         return True
+
+    def reload_modules(self, modules: list[str]):
+        pending = modules
+        while pending:
+            failed = []
+            for module_name in pending:
+                try:
+                    importlib.reload(sys.modules[module_name])
+                except ImportError:
+                    failed.append(module_name)
+            if len(failed) == len(pending):
+                importlib.reload(sys.modules[failed[0]])
+            pending = failed
+
+    def rebind(self, root: object) -> int:
+        seen: set[int] = set()
+        stack = [root]
+        rebound = 0
+        while stack:
+            value = stack.pop()
+            if id(value) in seen:
+                continue
+            seen.add(id(value))
+            if isinstance(value, dict):
+                stack.extend(value.keys())
+                stack.extend(value.values())
+            elif isinstance(value, (list, tuple, set, frozenset, deque)):
+                stack.extend(value)
+            elif type(value).__module__.startswith(f"{self.package}."):
+                current = vars(sys.modules[type(value).__module__]).get(type(value).__name__)
+                if isinstance(current, type) and current is not type(value):
+                    value.__class__ = current
+                    rebound += 1
+                stack.extend(vars(value).values())
+        return rebound
 
 
 class ObservationBot(LobbyBot):
