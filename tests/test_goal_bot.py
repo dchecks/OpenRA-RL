@@ -1,16 +1,23 @@
+import base64
+from array import array
+
 import pytest
 
 from openra_env.bots import LOBBY_BOTS
 from openra_env.bots.goal_bot.build_order import BuildOrder
 from openra_env.bots.goal_bot.goal import Goal, Want
 from openra_env.bots.goal_bot.goal_bot import ORDER_LATENCY_TICKS, GoalBot
-from openra_env.bots.goal_bot.items import RIFLEMAN
+from openra_env.bots.goal_bot.intel import Intel
+from openra_env.bots.goal_bot.items import POWER_PLANT, RIFLEMAN
+from openra_env.bots.goal_bot.map_view import MapView
 from openra_env.bots.goal_bot.planner import Planner
-from openra_env.models import ActionType, BuildingInfoModel, CommandModel, OpenRAObservation, ProductionInfoModel, UnitInfoModel
+from openra_env.models import ActionType, BuildingInfoModel, CommandModel, MapInfoModel, OpenRAObservation, ProductionInfoModel, UnitInfoModel
 
 ALLIED_BASE = ["powr", "proc", "tent", "weap"]
 SOVIET_BASE = ["powr", "proc", "barr", "weap"]
 FULL_BASE = ("fact", "powr", "proc", "tent", "weap")
+MCV = UnitInfoModel(actor_id=1, type="mcv", cell_x=40, cell_y=40)
+CHANNELS = 9
 
 
 def observed(tick: int = 100, buildings: tuple[str, ...] = ("fact",), units: tuple[UnitInfoModel, ...] = (), production: tuple[ProductionInfoModel, ...] = (),
@@ -31,9 +38,22 @@ def train(item: str) -> CommandModel:
     return CommandModel(action=ActionType.TRAIN, item_type=item)
 
 
+def spatial(width: int, height: int, ore: tuple[tuple[int, int], ...] = (), explored: tuple[tuple[int, int], ...] = ()) -> str:
+    values = array("f", [0.0] * (width * height * CHANNELS))
+    for x, y in ore:
+        values[(y * width + x) * CHANNELS + 2] = 1.0
+    for x, y in explored:
+        values[(y * width + x) * CHANNELS + 4] = 0.5
+    return base64.b64encode(values.tobytes()).decode("ascii")
+
+
+def mapped(width: int, height: int, ore: tuple[tuple[int, int], ...] = (), explored: tuple[tuple[int, int], ...] = (), units: tuple[UnitInfoModel, ...] = (MCV,)) -> OpenRAObservation:
+    return OpenRAObservation(tick=3, units=list(units), map_info=MapInfoModel(width=width, height=height), spatial_map=spatial(width, height, ore, explored), spatial_channels=CHANNELS)
+
+
 async def planned() -> GoalBot:
     bot = GoalBot()
-    await bot.prepare(observed(tick=3, buildings=(), available=[]))
+    await bot.prepare(observed(tick=3, buildings=(), units=(MCV,), available=[]))
     return bot
 
 
@@ -48,7 +68,7 @@ class RiflemanPerRefinery(Goal):
 
 class TwoRiflemenPlanner(Planner):
 
-    async def plan(self, obs: OpenRAObservation) -> list[Goal]:
+    async def plan(self, obs: OpenRAObservation, intel: Intel) -> list[Goal]:
         return [BuildOrder("guards", [Want(RIFLEMAN, 2)])]
 
 
@@ -60,18 +80,18 @@ def test_goal_bot_registers_as_a_lobby_bot():
 
 async def test_goals_come_from_the_planner_while_the_game_is_held():
     # Requirement: the bot starts with no goals and orders nothing; its planner sets the goals in prepare(), before play starts,
-    # with the scripted planner giving base, economy and infantry in that priority.
+    # with the scripted planner giving base, economy, expansion and infantry in that priority.
     bot = GoalBot()
 
     assert bot.decide(observed()).commands == []
-    assert [goal.name for goal in (await planned()).goals] == ["base", "economy", "infantry"]
+    assert [goal.name for goal in (await planned()).goals] == ["base", "economy", "expansion", "infantry"]
 
 
 async def test_the_bot_plays_whatever_goals_its_planner_gives():
     # Requirement: any Planner can stand in for the scripted one (an LLM later); the bot works towards the goals it returns and nothing else.
     bot = GoalBot()
     bot.planner = TwoRiflemenPlanner()
-    await bot.prepare(observed(tick=3))
+    await bot.prepare(observed(tick=3, units=(MCV,)))
 
     assert bot.decide(observed(buildings=FULL_BASE, available=ALLIED_BASE + ["e1"])).commands == [train("e1")]
 
@@ -149,3 +169,42 @@ async def test_a_met_goal_orders_nothing_and_a_lost_building_reopens_it():
 
     assert (await planned()).decide(everything).commands == []
     assert (await planned()).decide(lost_power).commands == [build("powr")]
+
+
+def test_the_map_view_reads_ore_and_fog_and_groups_ore_into_patches():
+    # Requirement: the bot reads ore and fog per cell from the observation's spatial map, and touching ore cells (diagonals included) form one patch.
+    obs = mapped(20, 10, ore=((2, 2), (3, 3), (3, 2), (15, 7), (16, 7)), explored=((5, 5),))
+    view = MapView(obs)
+
+    assert (view.resources((3, 3)), view.resources((4, 4))) == (1.0, 0.0)
+    assert (view.explored((5, 5)), view.visible((5, 5)), view.explored((6, 5))) == (True, False, False)
+    assert sorted(sorted(patch.cells) for patch in view.ore_patches()) == [[(2, 2), (3, 2), (3, 3)], [(15, 7), (16, 7)]]
+
+
+def test_the_survey_finds_home_and_orders_ore_patches_nearest_first():
+    # Requirement: before planning, the bot notes its start cell (the MCV) and lists the map's ore patches nearest to it first, for the planner to use.
+    intel = Intel()
+    intel.survey(mapped(20, 10, ore=((2, 2), (3, 2), (15, 7), (16, 7)), units=(UnitInfoModel(actor_id=1, type="mcv", cell_x=17, cell_y=8),)))
+
+    assert intel.home == (17, 8)
+    assert [patch.center for patch in intel.ore_patches] == [(16, 7), (2, 2)]
+
+
+async def test_a_goal_waits_for_the_goal_it_comes_after():
+    # Requirement: a goal with a prerequisite goal (say a second build-out phase after the first) orders nothing until that goal is achieved.
+    bot = GoalBot()
+    first = BuildOrder("first", [Want(POWER_PLANT)])
+    bot.goals = [BuildOrder("second", [Want(RIFLEMAN)], after=first), first]
+
+    assert bot.decide(observed(buildings=("fact",), available=ALLIED_BASE + ["e1"])).commands == [build("powr")]
+    assert bot.decide(observed(buildings=("fact", "powr"), available=ALLIED_BASE + ["e1"])).commands == [train("e1")]
+
+
+async def test_a_building_goes_on_the_cell_its_want_names():
+    # Requirement: a want can name a cell; the building it starts is placed there, and a building started without one is placed by the engine.
+    bot = GoalBot()
+    bot.goals = [BuildOrder("layout", [Want(POWER_PLANT, at=(50, 52))])]
+    finished = ProductionInfoModel(queue_type="Building", item="powr", progress=1.0, remaining_ticks=0)
+    bot.decide(observed(tick=100))
+
+    assert bot.decide(observed(tick=200, production=(finished,))).commands == [CommandModel(action=ActionType.PLACE_BUILDING, item_type="powr", target_x=50, target_y=52)]

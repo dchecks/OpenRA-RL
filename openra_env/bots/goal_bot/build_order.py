@@ -3,8 +3,8 @@ from openra_env.models import OpenRAObservation
 
 
 class BuildOrder(Goal):
-    def __init__(self, name: str, steps: list[Want]):
-        super().__init__(name)
+    def __init__(self, name: str, steps: list[Want], after: Goal | None = None):
+        super().__init__(name, after)
         self.steps = steps
 
     def achieved(self, obs: OpenRAObservation) -> bool:
