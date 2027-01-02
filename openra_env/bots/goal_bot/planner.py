@@ -31,8 +31,8 @@ class ScriptedPlanner(Planner):
         base = BuildOrder("base", [Want(CONSTRUCTION_YARD)] + [Want(sites.item, at=sites.want_cell(1)) for sites in (plants, refineries, barracks, factories)])
         power = Power("power", 30, plants, after=base)
         economy = Economy("economy", 2000, intel, refineries, after=base)
-        scout = Scout("scout", Squad(RIFLEMAN, 1), intel)
-        guard_ore = Defend("guard_ore", Squad(RIFLEMAN, 3), intel.ore_patches[0])
+        scout = Scout("scout", Squad({RIFLEMAN: 1}), intel)
+        guard_ore = Defend("guard_ore", Squad({RIFLEMAN: 3}), intel.ore_patches[0])
         infantry_capacity = Capacity("infantry_capacity", barracks, RIFLEMAN, 30, after=base)
-        strike = Attack("strike_war_factory", Squad(RIFLEMAN, 6), WAR_FACTORY, intel)
+        strike = Attack("strike_war_factory", Squad({RIFLEMAN: 6}), WAR_FACTORY, intel)
         return [base, power, economy, scout, guard_ore, infantry_capacity, strike]

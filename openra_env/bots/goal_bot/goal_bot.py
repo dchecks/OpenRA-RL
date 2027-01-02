@@ -69,7 +69,7 @@ class GoalBot(ObservationBot):
                 recruits = squad.fill(obs, claimed)
                 claimed |= {unit.actor_id for unit in recruits}
                 for unit in recruits:
-                    logger.info(f"{goal.name}: Enlisted {unit.type} id={unit.actor_id} squad={len(squad.actor_ids)}/{squad.size} tick={obs.tick}")
+                    logger.info(f"{goal.name}: Enlisted {unit.type} id={unit.actor_id} squad={len(squad.actor_ids)}/{squad.size()} tick={obs.tick}")
 
     def produce(self, obs: OpenRAObservation, active: list[Goal]) -> list[CommandModel]:
         commands = []

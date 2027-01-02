@@ -33,7 +33,7 @@ class Attack(MilitaryGoal):
         if objective is None:
             return []
         if not self.launched:
-            if len(members) < self.squad.size:
+            if len(members) < self.squad.size():
                 return []
             self.launched = True
             logger.info(f"{self.name}: Launching target={self.target_id} objective={objective} squad={len(members)} tick={obs.tick}")
