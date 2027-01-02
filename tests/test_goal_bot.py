@@ -1,6 +1,7 @@
 import pytest
 
 from openra_env.bots import LOBBY_BOTS
+from openra_env.bots.goal_bot.build_order import BuildOrder
 from openra_env.bots.goal_bot.goal import Goal, Want
 from openra_env.bots.goal_bot.goal_bot import ORDER_LATENCY_TICKS, GoalBot
 from openra_env.bots.goal_bot.items import RIFLEMAN
@@ -36,10 +37,19 @@ async def planned() -> GoalBot:
     return bot
 
 
+class RiflemanPerRefinery(Goal):
+
+    def achieved(self, obs: OpenRAObservation) -> bool:
+        return all(want.met(obs) for want in self.wants(obs))
+
+    def wants(self, obs: OpenRAObservation) -> list[Want]:
+        return [Want(RIFLEMAN, sum(1 for building in obs.buildings if building.type == "proc"))]
+
+
 class TwoRiflemenPlanner(Planner):
 
     async def plan(self, obs: OpenRAObservation) -> list[Goal]:
-        return [Goal("guards", [Want(RIFLEMAN, 2)])]
+        return [BuildOrder("guards", [Want(RIFLEMAN, 2)])]
 
 
 def test_goal_bot_registers_as_a_lobby_bot():
@@ -64,6 +74,16 @@ async def test_the_bot_plays_whatever_goals_its_planner_gives():
     await bot.prepare(observed(tick=3))
 
     assert bot.decide(observed(buildings=FULL_BASE, available=ALLIED_BASE + ["e1"])).commands == [train("e1")]
+
+
+async def test_a_goal_type_works_out_its_wants_from_the_game():
+    # Requirement: a goal type decides for itself what it wants from the current state; the bot schedules whatever it asks for.
+    bot = GoalBot()
+    bot.goals = [RiflemanPerRefinery("guards")]
+    riflemen = tuple(UnitInfoModel(actor_id=300 + index, type="e1") for index in range(2))
+
+    assert bot.decide(observed(buildings=FULL_BASE + ("proc",), units=riflemen, available=ALLIED_BASE + ["e1"])).commands == []
+    assert bot.decide(observed(buildings=FULL_BASE + ("proc", "proc"), units=riflemen, available=ALLIED_BASE + ["e1"])).commands == [train("e1")]
 
 
 async def test_deploys_the_idle_mcv_when_there_is_no_construction_yard():

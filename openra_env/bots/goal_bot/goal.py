@@ -1,3 +1,5 @@
+from abc import ABC, abstractmethod
+
 from openra_env.bots.goal_bot.items import Item
 from openra_env.models import OpenRAObservation
 
@@ -18,17 +20,21 @@ class Want:
         return (self.after is None or self.after.achieved(obs)) and self.item.available(obs)
 
 
-class Goal:
-    def __init__(self, name: str, wants: list[Want]):
+class Goal(ABC):
+    def __init__(self, name: str):
         self.name = name
-        self.wants = wants
 
+    @abstractmethod
     def achieved(self, obs: OpenRAObservation) -> bool:
-        return all(want.met(obs) for want in self.wants)
+        ...
+
+    @abstractmethod
+    def wants(self, obs: OpenRAObservation) -> list[Want]:
+        ...
 
     def next_wants(self, obs: OpenRAObservation) -> list[Want]:
         first_per_lane: dict[str, Want] = {}
-        for want in self.wants:
+        for want in self.wants(obs):
             if want.item.lane not in first_per_lane and not want.underway(obs):
                 first_per_lane[want.item.lane] = want
         return [want for want in first_per_lane.values() if want.workable(obs)]
