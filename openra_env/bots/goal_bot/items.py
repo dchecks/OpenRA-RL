@@ -7,6 +7,8 @@ DEFENSE_LANE = "Defense"
 INFANTRY_LANE = "Infantry"
 VEHICLE_LANE = "Vehicle"
 DEPLOY_LANE = "Deploy"
+EMPTY_CELL = "_"
+PASSABLE_CELL = "="
 
 
 class Item(ABC):
@@ -31,6 +33,17 @@ class Item(ABC):
         ...
 
 
+class Footprint:
+    def __init__(self, rows: str):
+        lines = rows.split()
+        marks = [((x, y), mark) for y, line in enumerate(lines) for x, mark in enumerate(line)]
+        self.width = len(lines[0])
+        self.height = len(lines)
+        self.cells = [cell for cell, mark in marks if mark != EMPTY_CELL]
+        self.open = [cell for cell, mark in marks if mark == PASSABLE_CELL]
+        self.solid = [cell for cell, mark in marks if mark not in (EMPTY_CELL, PASSABLE_CELL)]
+
+
 class ProducedItem(Item):
     action = ActionType.BUILD
 
@@ -43,11 +56,18 @@ class ProducedItem(Item):
 
 
 class Structure(ProducedItem):
-    def __init__(self, name: str, types: tuple[str, ...], lane: str = BUILDING_LANE):
+    def __init__(self, name: str, types: tuple[str, ...], lane: str = BUILDING_LANE, footprint: str = "x"):
         super().__init__(name, types, lane)
+        self.footprint = Footprint(footprint)
 
     def owned(self, obs: OpenRAObservation) -> int:
         return sum(1 for building in obs.buildings if building.type in self.types)
+
+
+class Refinery(Structure):
+    def __init__(self, name: str, types: tuple[str, ...], footprint: str, dock: tuple[int, int]):
+        super().__init__(name, types, BUILDING_LANE, footprint)
+        self.dock = dock
 
 
 class Unit(ProducedItem):
@@ -58,9 +78,11 @@ class Unit(ProducedItem):
 
 
 class DeployedStructure(Structure):
-    def __init__(self, name: str, types: tuple[str, ...], source: str):
-        super().__init__(name, types, DEPLOY_LANE)
+    def __init__(self, name: str, types: tuple[str, ...], source: str, footprint: str, offset: tuple[int, int], build_radius: int):
+        super().__init__(name, types, DEPLOY_LANE, footprint)
         self.source = source
+        self.offset = offset
+        self.build_radius = build_radius
 
     def available(self, obs: OpenRAObservation) -> bool:
         return self.idle_source(obs) is not None
@@ -72,10 +94,19 @@ class DeployedStructure(Structure):
         return next((unit for unit in obs.units if unit.type == self.source and unit.is_idle), None)
 
 
-CONSTRUCTION_YARD = DeployedStructure("construction_yard", ("fact",), "mcv")
-POWER_PLANT = Structure("power_plant", ("powr",))
-ORE_REFINERY = Structure("ore_refinery", ("proc",))
-BARRACKS = Structure("barracks", ("tent", "barr"))
-WAR_FACTORY = Structure("war_factory", ("weap",))
+CONSTRUCTION_YARD = DeployedStructure("construction_yard", ("fact",), "mcv", "xxX xxx XxX ===", (-1, -1), 16)
+POWER_PLANT = Structure("power_plant", ("powr",), footprint="xx xx ==")
+ORE_REFINERY = Refinery("ore_refinery", ("proc",), "_X_ xxx X== ===", (1, 2))
+BARRACKS = Structure("barracks", ("tent", "barr"), footprint="xx xx ==")
+WAR_FACTORY = Structure("war_factory", ("weap",), footprint="xxx xxx ===")
+RADAR_DOME = Structure("radar_dome", ("dome",), footprint="xx xx ==")
+TECH_CENTER = Structure("tech_center", ("atek", "stek"), footprint="XxX XxX ===")
+PILLBOX = Structure("pillbox", ("pbox",), DEFENSE_LANE)
+CAMO_PILLBOX = Structure("camo_pillbox", ("hbox",), DEFENSE_LANE)
+TURRET = Structure("turret", ("gun",), DEFENSE_LANE)
+FLAME_TOWER = Structure("flame_tower", ("ftur",), DEFENSE_LANE)
+TESLA_COIL = Structure("tesla_coil", ("tsla",), DEFENSE_LANE)
+AA_GUN = Structure("aa_gun", ("agun",), DEFENSE_LANE)
+SAM_SITE = Structure("sam_site", ("sam",), DEFENSE_LANE, "xx")
 HARVESTER = Unit("harvester", ("harv",), VEHICLE_LANE)
 RIFLEMAN = Unit("rifleman", ("e1",), INFANTRY_LANE)

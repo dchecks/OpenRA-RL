@@ -12,6 +12,9 @@ FOG_CHANNEL = 4
 EXPLORED = 0.5
 VISIBLE = 1.0
 NEIGHBOURS = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
+CLEAR_TERRAIN = 2
+ROAD_TERRAIN = 6
+BUILDABLE_TERRAIN = (CLEAR_TERRAIN, ROAD_TERRAIN)
 
 
 class OrePatch:
@@ -51,6 +54,9 @@ class MapView:
 
     def passable(self, cell: tuple[int, int]) -> bool:
         return self.value(cell, PASSABLE_CHANNEL) > 0
+
+    def buildable(self, cell: tuple[int, int]) -> bool:
+        return self.terrain(cell) in BUILDABLE_TERRAIN and self.passable(cell)
 
     def explored(self, cell: tuple[int, int]) -> bool:
         return self.value(cell, FOG_CHANNEL) >= EXPLORED
