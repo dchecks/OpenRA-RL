@@ -17,14 +17,20 @@ ROAD_TERRAIN = 6
 BUILDABLE_TERRAIN = (CLEAR_TERRAIN, ROAD_TERRAIN)
 
 
-class OrePatch:
-    def __init__(self, cells: list[tuple[int, int]]):
-        self.cells = cells
-        self.center = (round(sum(x for x, _ in cells) / len(cells)), round(sum(y for _, y in cells) / len(cells)))
-        self.radius = max(distance(self.center, cell) for cell in cells)
+class Area:
+    def __init__(self, center: tuple[int, int], radius: float):
+        self.center = center
+        self.radius = radius
 
     def distance_to(self, cell: tuple[int, int]) -> float:
         return distance(self.center, cell)
+
+
+class OrePatch(Area):
+    def __init__(self, cells: list[tuple[int, int]]):
+        self.cells = cells
+        center = (round(sum(x for x, _ in cells) / len(cells)), round(sum(y for _, y in cells) / len(cells)))
+        super().__init__(center, max(distance(center, cell) for cell in cells))
 
 
 class MapView:

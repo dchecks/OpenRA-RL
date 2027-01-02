@@ -73,15 +73,22 @@ class GoalBot(ObservationBot):
 
     def produce(self, obs: OpenRAObservation, active: list[Goal]) -> list[CommandModel]:
         commands = []
+        funds = obs.economy.cash + obs.economy.ore - sum(entry.remaining_cost for entry in obs.production)
+        leading = True
         for goal in active:
-            for want in goal.next_wants(obs):
+            wants = goal.next_wants(obs)
+            for want in wants:
                 lane = want.item.lane
-                if not self.lane_free(obs, lane):
+                cost = want.item.cost(obs)
+                if not self.lane_free(obs, lane) or (not leading and funds < cost):
                     continue
-                logger.info(f"{goal.name}: Starting {want.item.name} lane={lane} owned={want.item.owned(obs)} target={want.count} at={want.at} tick={obs.tick} cash={obs.economy.cash}")
+                logger.info(f"{goal.name}: Starting {want.item.name} lane={lane} owned={want.item.owned(obs)} target={want.count} at={want.at} cost={cost} funds={funds} tick={obs.tick}")
                 commands.append(want.item.order(obs))
                 self.jobs[lane] = want
                 self.lanes.hold(lane, obs.tick)
+                funds -= cost
+            if wants:
+                leading = False
         return commands
 
     def place_finished(self, obs: OpenRAObservation) -> list[CommandModel]:

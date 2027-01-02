@@ -12,7 +12,7 @@ from openra_env.bots.goal_bot.items import DEFENSE_LANE, POWER_PLANT, RIFLEMAN, 
 from openra_env.bots.goal_bot.map_view import MapView
 from openra_env.bots.goal_bot.pacer import ORDER_LATENCY_TICKS
 from openra_env.bots.goal_bot.planner import Planner
-from openra_env.models import ActionType, BuildingInfoModel, CommandModel, MapInfoModel, OpenRAObservation, ProductionInfoModel, UnitInfoModel
+from openra_env.models import ActionType, BuildingInfoModel, CommandModel, EconomyInfo, MapInfoModel, OpenRAObservation, ProductionInfoModel, UnitInfoModel
 
 ALLIED_BASE = ["powr", "proc", "tent", "weap"]
 SOVIET_BASE = ["powr", "proc", "barr", "weap"]
@@ -22,9 +22,9 @@ CHANNELS = 9
 
 
 def observed(tick: int = 100, buildings: tuple[str, ...] = ("fact",), units: tuple[UnitInfoModel, ...] = (), production: tuple[ProductionInfoModel, ...] = (),
-             available: list[str] | None = None) -> OpenRAObservation:
+             available: list[str] | None = None, cash: int = 0) -> OpenRAObservation:
     return OpenRAObservation(tick=tick, buildings=[BuildingInfoModel(actor_id=index + 1, type=kind) for index, kind in enumerate(buildings)], units=list(units),
-                             production=list(production), available_production=ALLIED_BASE if available is None else available)
+                             production=list(production), available_production=ALLIED_BASE if available is None else available, economy=EconomyInfo(cash=cash))
 
 
 def harvesters(count: int) -> tuple[UnitInfoModel, ...]:
@@ -83,11 +83,12 @@ def test_goal_bot_registers_as_a_lobby_bot():
 
 async def test_goals_come_from_the_planner_while_the_game_is_held():
     # Requirement: the bot starts with no goals and orders nothing; its planner sets the goals in prepare(), before play starts,
-    # with the scripted planner giving base, power, storage, tech, scout, ore guard, economy, tank capacity and a strike in that priority.
+    # with the scripted planner putting the base, power, storage and economy first, then home defence, scouting, tech, fortifications, the ore guard,
+    # tank capacity and the strike.
     bot = GoalBot()
 
     assert bot.decide(observed()).commands == []
-    assert [goal.name for goal in (await planned()).goals] == ["base", "power", "storage", "tech", "scout", "guard_ore", "economy", "tank_capacity", "strike"]
+    assert [goal.name for goal in (await planned()).goals] == ["base", "power", "storage", "economy", "guard_base", "scout", "tech", "fortify", "guard_ore", "tank_capacity", "strike"]
 
 
 async def test_the_bot_plays_whatever_goals_its_planner_gives():
@@ -148,9 +149,9 @@ async def test_a_lane_waits_for_its_order_to_take_effect_before_the_next():
 
 
 async def test_riflemen_wait_for_a_barracks_then_train_alongside_the_base():
-    # Requirement: the ore guard's riflemen wait until riflemen are buildable, then train in their own lane while the base goal keeps building.
+    # Requirement: the home guard's riflemen wait until riflemen are buildable, then train in their own lane while the base goal keeps building.
     assert (await planned()).decide(observed(buildings=("fact", "powr", "proc"))).commands == [build("tent")]
-    assert (await planned()).decide(observed(buildings=("fact", "powr", "proc", "tent"), available=ALLIED_BASE + ["e1"])).commands == [build("weap"), train("e1")]
+    assert (await planned()).decide(observed(buildings=("fact", "powr", "proc", "tent"), available=ALLIED_BASE + ["e1"], cash=5000)).commands == [build("weap"), train("e1")]
 
 
 async def test_a_met_goal_orders_nothing_and_a_lost_building_reopens_it():
@@ -211,5 +212,21 @@ async def test_defences_build_in_their_own_lane_and_go_on_their_cell():
     finished = ProductionInfoModel(queue_type="Defense", item="pbox", progress=1.0, remaining_ticks=0)
     power_plant = ProductionInfoModel(queue_type="Building", item="powr", progress=0.5, remaining_ticks=200)
 
-    assert bot.decide(observed(tick=100, available=ALLIED_BASE + ["pbox"])).commands == [build("powr"), build("pbox")]
+    assert bot.decide(observed(tick=100, available=ALLIED_BASE + ["pbox"], cash=1000)).commands == [build("powr"), build("pbox")]
     assert bot.decide(observed(tick=200, production=(power_plant, finished))).commands == [CommandModel(action=ActionType.PLACE_BUILDING, item_type="pbox", target_x=30, target_y=31)]
+
+
+def power_then_riflemen() -> GoalBot:
+    bot = GoalBot()
+    bot.goals = [BuildOrder("first", [Want(POWER_PLANT)]), BuildOrder("second", [Want(RIFLEMAN)])]
+    return bot
+
+
+async def test_lower_priority_goals_only_start_what_the_spare_money_covers():
+    # Requirement: the highest-priority goal that wants something always starts it; goals below it only start an item the money left after
+    # everything already in production and started this step can pay for in full, so the army never starves the base.
+    training = ProductionInfoModel(queue_type="Vehicle", item="harv", progress=0.5, remaining_ticks=300, remaining_cost=550)
+
+    assert power_then_riflemen().decide(observed(available=ALLIED_BASE + ["e1"], cash=0)).commands == [build("powr")]
+    assert power_then_riflemen().decide(observed(available=ALLIED_BASE + ["e1"], cash=350)).commands == [build("powr")]
+    assert power_then_riflemen().decide(observed(available=ALLIED_BASE + ["e1"], cash=950, production=(training,))).commands == [build("powr"), train("e1")]

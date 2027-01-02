@@ -9,6 +9,11 @@ VEHICLE_LANE = "Vehicle"
 DEPLOY_LANE = "Deploy"
 EMPTY_CELL = "_"
 PASSABLE_CELL = "="
+COSTS = {
+    "fact": 2000, "powr": 300, "proc": 1400, "silo": 150, "tent": 500, "barr": 500, "weap": 2000, "fix": 1200, "dome": 1500, "atek": 1500, "stek": 1500,
+    "pbox": 600, "hbox": 750, "gun": 800, "ftur": 600, "tsla": 1200, "agun": 800, "sam": 700,
+    "e1": 100, "e2": 150, "e3": 300, "e4": 300, "shok": 350, "harv": 1100, "1tnk": 700, "2tnk": 850, "3tnk": 1150, "4tnk": 2000, "arty": 850, "v2rl": 900, "ftrk": 600,
+}
 
 
 class Item(ABC):
@@ -32,6 +37,10 @@ class Item(ABC):
     def order(self, obs: OpenRAObservation) -> CommandModel:
         ...
 
+    @abstractmethod
+    def cost(self, obs: OpenRAObservation) -> int:
+        ...
+
 
 class Footprint:
     def __init__(self, rows: str):
@@ -50,9 +59,14 @@ class ProducedItem(Item):
     def available(self, obs: OpenRAObservation) -> bool:
         return any(kind in obs.available_production for kind in self.types)
 
+    def choice(self, obs: OpenRAObservation) -> str:
+        return next(kind for kind in self.types if kind in obs.available_production)
+
     def order(self, obs: OpenRAObservation) -> CommandModel:
-        kind = next(kind for kind in self.types if kind in obs.available_production)
-        return CommandModel(action=self.action, item_type=kind)
+        return CommandModel(action=self.action, item_type=self.choice(obs))
+
+    def cost(self, obs: OpenRAObservation) -> int:
+        return COSTS[self.choice(obs)]
 
 
 class Structure(ProducedItem):
@@ -90,6 +104,9 @@ class DeployedStructure(Structure):
     def order(self, obs: OpenRAObservation) -> CommandModel:
         return CommandModel(action=ActionType.DEPLOY, actor_id=self.idle_source(obs).actor_id)
 
+    def cost(self, obs: OpenRAObservation) -> int:
+        return 0
+
     def idle_source(self, obs: OpenRAObservation) -> UnitInfoModel | None:
         return next((unit for unit in obs.units if unit.type == self.source and unit.is_idle), None)
 
@@ -107,6 +124,7 @@ CAMO_PILLBOX = Structure("camo_pillbox", ("hbox",), DEFENSE_LANE)
 TURRET = Structure("turret", ("gun",), DEFENSE_LANE)
 FLAME_TOWER = Structure("flame_tower", ("ftur",), DEFENSE_LANE)
 TESLA_COIL = Structure("tesla_coil", ("tsla",), DEFENSE_LANE)
+BASE_DEFENCE = Structure("base_defence", ("tsla", "gun", "ftur", "pbox"), DEFENSE_LANE)
 AA_GUN = Structure("aa_gun", ("agun",), DEFENSE_LANE)
 SAM_SITE = Structure("sam_site", ("sam",), DEFENSE_LANE, "xx")
 SILO = Structure("silo", ("silo",), DEFENSE_LANE)
