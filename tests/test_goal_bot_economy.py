@@ -89,6 +89,19 @@ def test_economy_is_achieved_when_a_full_minute_of_income_meets_its_target():
     assert "economy" in bot.achieved
 
 
+def test_economy_stays_achieved_through_small_dips_in_income():
+    # Requirement: once met, the economy goal stays achieved until income falls below HOLD_FRACTION of its target, so a lumpy minute doesn't flip it back and forth.
+    bot = GoalBot()
+    bot.goals = [Economy("economy", 1000, bot.intel, sites(ORE_REFINERY))]
+    bot.decide(earning(0, 0))
+    bot.decide(earning(TICKS_PER_MINUTE, 1000))
+    bot.decide(earning(TICKS_PER_MINUTE * 2, 1900))
+
+    assert "economy" in bot.achieved
+    bot.decide(earning(TICKS_PER_MINUTE * 3, 2600))
+    assert "economy" not in bot.achieved
+
+
 def test_capacity_sizes_its_producers_from_the_measured_build_time():
     # Requirement: capacity for N units a minute needs enough producers to build them, worked out from the unit's build time as measured in production;
     # until it has been measured one producer is wanted.
