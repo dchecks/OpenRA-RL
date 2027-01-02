@@ -83,11 +83,11 @@ def test_goal_bot_registers_as_a_lobby_bot():
 
 async def test_goals_come_from_the_planner_while_the_game_is_held():
     # Requirement: the bot starts with no goals and orders nothing; its planner sets the goals in prepare(), before play starts,
-    # with the scripted planner giving base, power, economy, scout, ore guard, infantry capacity and war factory strike in that priority.
+    # with the scripted planner giving base, power, tech, scout, ore guard, economy and a war factory strike in that priority.
     bot = GoalBot()
 
     assert bot.decide(observed()).commands == []
-    assert [goal.name for goal in (await planned()).goals] == ["base", "power", "economy", "scout", "guard_ore", "infantry_capacity", "strike_war_factory"]
+    assert [goal.name for goal in (await planned()).goals] == ["base", "power", "tech", "scout", "guard_ore", "economy", "strike_war_factory"]
 
 
 async def test_the_bot_plays_whatever_goals_its_planner_gives():
