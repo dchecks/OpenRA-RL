@@ -5,7 +5,7 @@ from openra_env.bots.goal_bot.army import ArmySquad
 from openra_env.bots.goal_bot.attack import Attack
 from openra_env.bots.goal_bot.build_order import BuildOrder
 from openra_env.bots.goal_bot.capacity import Capacity
-from openra_env.bots.goal_bot.defend import Defend
+from openra_env.bots.goal_bot.defend import Defend, Garrison
 from openra_env.bots.goal_bot.economy import Economy
 from openra_env.bots.goal_bot.goal import Goal, Want
 from openra_env.bots.goal_bot.headroom import Power, Storage
@@ -45,7 +45,7 @@ class ScriptedPlanner(Planner):
         storage = Storage("storage", silos, after=base)
         repairs = Repairs("repairs", after=base)
         economy = Economy("economy", 4000, intel, refineries, after=base)
-        guard_base = Defend("guard_base", ArmySquad(intel, 6, planned), Area(intel.home, HOME_RADIUS))
+        guard_base = Garrison("guard_base", ArmySquad(intel, 6, planned), Area(intel.home, HOME_RADIUS), intel)
         air_defence = AirDefence("air_defence", air_defences, intel, after=base)
         scout = Scout("scout", Squad({RIFLEMAN: 1}), intel)
         guard_ore = Defend("guard_ore", ArmySquad(intel, 4, planned), intel.ore_patches[0])
