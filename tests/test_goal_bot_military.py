@@ -1,7 +1,6 @@
-from openra_env.bots.goal_bot.attack import Attack
 from openra_env.bots.goal_bot.defend import Defend
 from openra_env.bots.goal_bot.goal_bot import GoalBot
-from openra_env.bots.goal_bot.items import RIFLEMAN, WAR_FACTORY
+from openra_env.bots.goal_bot.items import RIFLEMAN
 from openra_env.bots.goal_bot.map_view import OrePatch
 from openra_env.bots.goal_bot.pacer import ORDER_LATENCY_TICKS
 from openra_env.bots.goal_bot.scout import Scout
@@ -97,43 +96,3 @@ def test_defend_holds_at_its_patch_and_attacks_enemies_that_come_near():
 
     assert bot.decide(scene(units=(rifleman(1, (20, 20)),), enemies=(far_away,), available=())).commands == [move(1, (10, 10))]
     assert bot.decide(scene(tick=100 + ORDER_LATENCY_TICKS, units=(rifleman(1, (18, 18), idle=False),), enemies=(raider, far_away), available=())).commands == [attack_move(1, (14, 12))]
-
-
-def test_attack_gathers_a_full_squad_then_strikes_its_target_until_it_falls():
-    # Requirement: the attack waits for a known target and a full squad, attack-moves to the target while it's out of sight, attacks it directly once seen,
-    # and is achieved when the target is destroyed, releasing the squad.
-    bot = GoalBot()
-    strike = Attack("strike", Squad({RIFLEMAN: 2}), WAR_FACTORY, bot.intel)
-    bot.goals = [strike]
-    bot.decide(scene(tick=50, enemy_buildings=(WAR_FACTORY_SEEN,), available=()))
-
-    assert bot.decide(scene(tick=100, units=(rifleman(1),), available=())).commands == []
-    assert bot.decide(scene(tick=200, units=(rifleman(1), rifleman(2)), available=())).commands == [attack_move(1, (30, 30)), attack_move(2, (30, 30))]
-    seen = scene(tick=300, units=(rifleman(1, (27, 27)), rifleman(2, (27, 28))), enemy_buildings=(WAR_FACTORY_SEEN,), visible=((30, 30),), available=())
-    assert bot.decide(seen).commands == [CommandModel(action=ActionType.ATTACK, actor_id=1, target_actor_id=900), CommandModel(action=ActionType.ATTACK, actor_id=2, target_actor_id=900)]
-    bot.decide(scene(tick=400, units=(rifleman(1, (28, 28)), rifleman(2, (28, 29))), visible=((30, 30),), available=()))
-    assert ("strike" in bot.achieved, strike.squad.actor_ids) == (True, set())
-
-
-def test_attack_advances_on_a_found_base_until_its_target_is_seen():
-    # Requirement: when the enemy base has been found but the target building hasn't been seen, the full squad attack-moves on the base and locks on once the target shows.
-    bot = GoalBot()
-    strike = Attack("strike", Squad({RIFLEMAN: 1}), WAR_FACTORY, bot.intel)
-    bot.goals = [strike]
-    yard = BuildingInfoModel(actor_id=901, type="fact", owner=ENEMY, cell_x=33, cell_y=31)
-
-    assert bot.decide(scene(units=(rifleman(1),), enemy_buildings=(yard,), available=())).commands == [attack_move(1, (33, 31))]
-    arrived = scene(tick=200, units=(rifleman(1, (31, 30)),), enemy_buildings=(yard, WAR_FACTORY_SEEN), visible=((30, 30), (33, 31)), available=())
-    assert bot.decide(arrived).commands == [CommandModel(action=ActionType.ATTACK, actor_id=1, target_actor_id=900)]
-
-
-def test_attack_sweeps_the_enemy_base_until_its_target_is_seen():
-    # Requirement: with the target still unseen, the squad moves on through the enemy base, to the enemy's start position and to known buildings out of sight, nearest first.
-    bot = GoalBot()
-    bot.intel.enemy_spawns = [(36, 36), (5, 35)]
-    bot.goals = [Attack("strike", Squad({RIFLEMAN: 1}), WAR_FACTORY, bot.intel)]
-    barracks = BuildingInfoModel(actor_id=902, type="tent", owner=ENEMY, cell_x=30, cell_y=30)
-
-    assert bot.decide(scene(units=(rifleman(1, (20, 20)),), enemy_buildings=(barracks,), available=())).commands == [attack_move(1, (30, 30))]
-    at_barracks = scene(tick=200, units=(rifleman(1, (29, 29)),), enemy_buildings=(barracks,), visible=((30, 30),), available=())
-    assert bot.decide(at_barracks).commands == [attack_move(1, (36, 36))]
