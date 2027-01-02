@@ -13,6 +13,7 @@ from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import AIR_DEFENCE, BARRACKS, BASE_DEFENCE, BATTLE_TANK, BEST_POWER_PLANT, CONSTRUCTION_YARD, ORE_REFINERY, POWER_PLANT, RADAR_DOME, RIFLEMAN, SERVICE_DEPOT, SILO, TECH_CENTER, WAR_FACTORY
 from openra_env.bots.goal_bot.layout import BaseDesign
 from openra_env.bots.goal_bot.map_view import Area
+from openra_env.bots.goal_bot.repairs import Repairs
 from openra_env.bots.goal_bot.scout import Scout
 from openra_env.bots.goal_bot.sites import Sites
 from openra_env.bots.goal_bot.squad import Squad
@@ -42,6 +43,7 @@ class ScriptedPlanner(Planner):
         planned = (BARRACKS, WAR_FACTORY, SERVICE_DEPOT, RADAR_DOME, TECH_CENTER)
         power = Power("power", 30, Sites(design, BEST_POWER_PLANT), after=base)
         storage = Storage("storage", silos, after=base)
+        repairs = Repairs("repairs", after=base)
         economy = Economy("economy", 4000, intel, refineries, after=base)
         guard_base = Defend("guard_base", ArmySquad(intel, 6, planned), Area(intel.home, HOME_RADIUS))
         air_defence = AirDefence("air_defence", air_defences, intel, after=base)
@@ -49,4 +51,4 @@ class ScriptedPlanner(Planner):
         guard_ore = Defend("guard_ore", ArmySquad(intel, 4, planned), intel.ore_patches[0])
         tank_capacity = Capacity("tank_capacity", factories, BATTLE_TANK, 2, after=tech)
         strike = Attack("strike", ArmySquad(intel, 8, planned), [WAR_FACTORY, BARRACKS, CONSTRUCTION_YARD], intel, after=tech)
-        return [base, power, storage, economy, guard_base, air_defence, scout, tech, fortify, guard_ore, tank_capacity, strike]
+        return [base, power, repairs, storage, economy, guard_base, air_defence, scout, tech, fortify, guard_ore, tank_capacity, strike]
