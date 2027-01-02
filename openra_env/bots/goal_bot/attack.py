@@ -29,15 +29,15 @@ class Attack(MilitaryGoal):
             return []
         if self.target_id == 0:
             self.lock_on(obs)
-        if self.target_id == 0:
+        objective = self.objective()
+        if objective is None:
             return []
         if not self.launched:
             if len(members) < self.squad.size:
                 return []
             self.launched = True
-            logger.info(f"{self.name}: Launching target={self.target_id} squad={len(members)} tick={obs.tick}")
-        building = self.intel.enemy_buildings[self.target_id]
-        visible = any(seen.actor_id == self.target_id for seen in obs.visible_enemy_buildings)
+            logger.info(f"{self.name}: Launching target={self.target_id} objective={objective} squad={len(members)} tick={obs.tick}")
+        visible = self.target_id != 0 and any(seen.actor_id == self.target_id for seen in obs.visible_enemy_buildings)
         commands = []
         for member in members:
             if not member.is_idle:
@@ -45,9 +45,15 @@ class Attack(MilitaryGoal):
             if visible:
                 command = CommandModel(action=ActionType.ATTACK, actor_id=member.actor_id, target_actor_id=self.target_id)
             else:
-                command = CommandModel(action=ActionType.ATTACK_MOVE, actor_id=member.actor_id, target_x=building.cell_x, target_y=building.cell_y)
+                command = CommandModel(action=ActionType.ATTACK_MOVE, actor_id=member.actor_id, target_x=objective[0], target_y=objective[1])
             commands += self.order(obs, member, command)
         return commands
+
+    def objective(self) -> tuple[int, int] | None:
+        if self.target_id != 0:
+            building = self.intel.enemy_buildings[self.target_id]
+            return building.cell_x, building.cell_y
+        return min(self.intel.enemy_bases.values(), key=lambda base: distance(base, self.intel.home), default=None)
 
     def lock_on(self, obs: OpenRAObservation):
         known = [building for building in self.intel.enemy_buildings.values() if building.type in self.target.types]

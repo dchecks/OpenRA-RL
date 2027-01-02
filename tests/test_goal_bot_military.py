@@ -113,3 +113,15 @@ def test_attack_gathers_a_full_squad_then_strikes_its_target_until_it_falls():
     assert bot.decide(seen).commands == [CommandModel(action=ActionType.ATTACK, actor_id=1, target_actor_id=900), CommandModel(action=ActionType.ATTACK, actor_id=2, target_actor_id=900)]
     bot.decide(scene(tick=400, units=(rifleman(1, (28, 28)), rifleman(2, (28, 29))), visible=((30, 30),), available=()))
     assert ("strike" in bot.achieved, strike.squad.actor_ids) == (True, set())
+
+
+def test_attack_advances_on_a_found_base_until_its_target_is_seen():
+    # Requirement: when the enemy base has been found but the target building hasn't been seen, the full squad attack-moves on the base and locks on once the target shows.
+    bot = GoalBot()
+    strike = Attack("strike", Squad(RIFLEMAN, 1), WAR_FACTORY, bot.intel)
+    bot.goals = [strike]
+    yard = BuildingInfoModel(actor_id=901, type="fact", owner=ENEMY, cell_x=33, cell_y=31)
+
+    assert bot.decide(scene(units=(rifleman(1),), enemy_buildings=(yard,), available=())).commands == [attack_move(1, (33, 31))]
+    arrived = scene(tick=200, units=(rifleman(1, (31, 30)),), enemy_buildings=(yard, WAR_FACTORY_SEEN), visible=((30, 30), (33, 31)), available=())
+    assert bot.decide(arrived).commands == [CommandModel(action=ActionType.ATTACK, actor_id=1, target_actor_id=900)]
