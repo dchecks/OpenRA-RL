@@ -194,6 +194,16 @@ async def test_a_goal_waits_for_the_goal_it_comes_after():
     assert bot.decide(observed(buildings=("fact", "powr"), available=ALLIED_BASE + ["e1"])).commands == [train("e1")]
 
 
+async def test_a_goal_that_has_started_keeps_going_when_its_prerequisite_is_lost():
+    # Requirement: a prerequisite only gates when a goal starts; once started, losing the prerequisite (say a tech building destroyed) doesn't stop it.
+    bot = GoalBot()
+    first = BuildOrder("first", [Want(POWER_PLANT)])
+    bot.goals = [first, BuildOrder("second", [Want(RIFLEMAN, 2)], after=first)]
+    bot.decide(observed(buildings=("fact", "powr"), available=ALLIED_BASE + ["e1"]))
+
+    assert bot.decide(observed(tick=200, buildings=("fact",), available=ALLIED_BASE + ["e1"], cash=1000)).commands == [build("powr"), train("e1")]
+
+
 async def test_a_building_goes_on_the_cell_its_want_names():
     # Requirement: a want can name a cell; the building it starts is placed there, and a building started without one is placed by the engine.
     bot = GoalBot()

@@ -26,6 +26,7 @@ class GoalBot(ObservationBot):
         self.intel = Intel()
         self.goals: list[Goal] = []
         self.achieved: set[str] = set()
+        self.started: set[str] = set()
         self.lanes = Pacer()
         self.jobs: dict[str, Want] = {}
 
@@ -40,7 +41,7 @@ class GoalBot(ObservationBot):
         for goal in self.goals:
             goal.observe(obs)
         self.track_achieved(obs)
-        active = [goal for goal in self.goals if goal.name not in self.achieved and goal.ready(obs)]
+        active = [goal for goal in self.goals if goal.name not in self.achieved and self.has_started(obs, goal)]
         self.muster(obs, active)
         for goal in active:
             goal.turn_out(obs, active)
@@ -48,6 +49,12 @@ class GoalBot(ObservationBot):
         for goal in active:
             commands += goal.orders(obs)
         return OpenRAAction(commands=commands)
+
+    def has_started(self, obs: OpenRAObservation, goal: Goal) -> bool:
+        if goal.name not in self.started and goal.ready(obs):
+            self.started.add(goal.name)
+            logger.info(f"{goal.name}: Goal started tick={obs.tick}")
+        return goal.name in self.started
 
     def track_achieved(self, obs: OpenRAObservation):
         achieved = {goal.name for goal in self.goals if goal.achieved(obs)}
