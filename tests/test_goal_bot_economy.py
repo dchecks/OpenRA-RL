@@ -2,11 +2,28 @@ from openra_env.bots.goal_bot.capacity import Capacity
 from openra_env.bots.goal_bot.economy import Economy
 from openra_env.bots.goal_bot.goal_bot import GoalBot
 from openra_env.bots.goal_bot.intel import Intel
-from openra_env.bots.goal_bot.items import BARRACKS, RIFLEMAN
+from openra_env.bots.goal_bot.items import BARRACKS, ORE_REFINERY, POWER_PLANT, RIFLEMAN, Structure
 from openra_env.bots.goal_bot.pacer import TICKS_PER_MINUTE
 from openra_env.bots.goal_bot.power import Power
+from openra_env.bots.goal_bot.sites import Sites
 from openra_env.models import ActionType, CommandModel, EconomyInfo, OpenRAObservation, ProductionInfoModel
 from tests.test_goal_bot import ALLIED_BASE, build, harvesters, observed
+
+
+class PlotsDesign:
+
+    def __init__(self, plots: int):
+        self.plots = plots
+
+    def site(self, item: Structure) -> tuple[int, int] | None:
+        if self.plots == 0:
+            return None
+        self.plots -= 1
+        return (50 + self.plots, 50)
+
+
+def sites(item: Structure, plots: int = 10) -> Sites:
+    return Sites(PlotsDesign(plots), item)
 
 
 def powered(provided: int, drained: int, production: tuple[ProductionInfoModel, ...] = ()) -> OpenRAObservation:
@@ -20,7 +37,7 @@ def earning(tick: int, earned: int, buildings: tuple[str, ...] = ("fact", "powr"
 def test_power_adds_a_plant_whenever_the_surplus_drops_below_its_margin():
     # Requirement: the power goal keeps power provided minus drained at or above its margin, building one power plant at a time until it is.
     bot = GoalBot()
-    bot.goals = [Power("power", 30)]
+    bot.goals = [Power("power", 30, sites(POWER_PLANT))]
     queued = ProductionInfoModel(queue_type="Building", item="powr", progress=0.2, remaining_ticks=300)
 
     assert bot.decide(powered(100, 80)).commands == [build("powr")]
@@ -43,7 +60,7 @@ def test_income_is_measured_over_the_last_game_minute_of_earnings():
 def test_economy_keeps_two_harvesters_per_refinery_and_adds_a_refinery_while_income_falls_short():
     # Requirement: the economy goal keeps two harvesters per refinery; with those running and a full minute's income below its target, it builds another refinery.
     bot = GoalBot()
-    bot.goals = [Economy("economy", 1500, bot.intel)]
+    bot.goals = [Economy("economy", 1500, bot.intel, sites(ORE_REFINERY))]
 
     assert bot.decide(earning(0, 0, harvester_count=1)).commands == [CommandModel(action=ActionType.TRAIN, item_type="harv")]
     bot.decide(earning(TICKS_PER_MINUTE, 600))
@@ -53,7 +70,7 @@ def test_economy_keeps_two_harvesters_per_refinery_and_adds_a_refinery_while_inc
 def test_economy_waits_a_minute_after_a_new_refinery_before_judging_income_again():
     # Requirement: after a refinery is added the economy goal measures a fresh minute of income before it considers another, so it doesn't overbuild on old numbers.
     bot = GoalBot()
-    bot.goals = [Economy("economy", 5000, bot.intel)]
+    bot.goals = [Economy("economy", 5000, bot.intel, sites(ORE_REFINERY))]
     two_refineries = ("fact", "powr", "proc", "proc")
     bot.decide(earning(0, 0))
 
@@ -64,7 +81,7 @@ def test_economy_waits_a_minute_after_a_new_refinery_before_judging_income_again
 def test_economy_is_achieved_when_a_full_minute_of_income_meets_its_target():
     # Requirement: the economy goal is achieved once the measured income per minute reaches its target.
     bot = GoalBot()
-    economy = Economy("economy", 1000, bot.intel)
+    economy = Economy("economy", 1000, bot.intel, sites(ORE_REFINERY))
     bot.goals = [economy]
     bot.decide(earning(0, 0))
     bot.decide(earning(TICKS_PER_MINUTE, 1200))
@@ -76,10 +93,31 @@ def test_capacity_sizes_its_producers_from_the_measured_build_time():
     # Requirement: capacity for N units a minute needs enough producers to build them, worked out from the unit's build time as measured in production;
     # until it has been measured one producer is wanted.
     bot = GoalBot()
-    capacity = Capacity("infantry_capacity", BARRACKS, RIFLEMAN, 30)
+    capacity = Capacity("infantry_capacity", sites(BARRACKS), RIFLEMAN, 30)
     bot.goals = [capacity]
     training = ProductionInfoModel(queue_type="Infantry", item="e1", progress=0.5, remaining_ticks=60)
 
     assert bot.decide(observed(buildings=("fact", "powr"))).commands == [build("tent")]
     assert bot.decide(observed(tick=200, buildings=("fact", "powr", "tent"), production=(training,))).commands == [build("tent")]
     assert (capacity.build_ticks, capacity.producers_needed()) == (120, 3)
+
+
+def test_economy_adds_refineries_only_where_the_base_design_has_a_site():
+    # Requirement: the economy goal only adds a refinery where the base design has room for one by the ore, so it stops instead of building refineries away from ore.
+    bot = GoalBot()
+    bot.goals = [Economy("economy", 5000, bot.intel, sites(ORE_REFINERY, plots=1))]
+    bot.decide(earning(0, 0))
+
+    assert bot.decide(earning(TICKS_PER_MINUTE * 2, 500)).commands == []
+
+
+def test_new_buildings_go_on_the_cells_the_design_reserved_for_them():
+    # Requirement: a goal that adds buildings asks the base design for the cell of each new one, once, and the building is placed there.
+    bot = GoalBot()
+    plants = sites(POWER_PLANT)
+    bot.goals = [Power("power", 30, plants)]
+    bot.decide(powered(100, 80))
+    finished = ProductionInfoModel(queue_type="Building", item="powr", progress=1.0, remaining_ticks=0)
+
+    assert bot.decide(powered(100, 80, production=(finished,)).model_copy(update={"tick": 200})).commands == [CommandModel(action=ActionType.PLACE_BUILDING, item_type="powr", target_x=59, target_y=50)]
+    assert plants.reserved == {2: (59, 50)}
