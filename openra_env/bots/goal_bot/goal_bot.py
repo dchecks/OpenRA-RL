@@ -1,6 +1,7 @@
 import logging
 
 from openra_env.bots.base import ObservationBot
+from openra_env.bots.goal_bot.evasion import Evasion
 from openra_env.bots.goal_bot.goal import Goal, Want
 from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import BUILDING_LANE, DEFENSE_LANE
@@ -29,6 +30,7 @@ class GoalBot(ObservationBot):
         self.started: set[str] = set()
         self.lanes = Pacer()
         self.jobs: dict[str, Want] = {}
+        self.evasion = Evasion()
 
     async def prepare(self, obs: OpenRAObservation):
         self.intel.survey(obs)
@@ -48,7 +50,8 @@ class GoalBot(ObservationBot):
         commands = self.place_finished(obs) + self.produce(obs, active)
         for goal in active:
             commands += goal.orders(obs)
-        return OpenRAAction(commands=commands)
+        dodges = self.evasion.orders(obs, self.intel.view)
+        return OpenRAAction(commands=[command for command in commands if not self.evasion.evading(command.actor_id)] + dodges)
 
     def has_started(self, obs: OpenRAObservation, goal: Goal) -> bool:
         if goal.name not in self.started and goal.ready(obs):
