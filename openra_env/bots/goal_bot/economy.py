@@ -1,9 +1,8 @@
 import logging
 
 from openra_env.bots.goal_bot.goal import Goal, Want
-from openra_env.bots.goal_bot.intel import Intel
+from openra_env.bots.goal_bot.intel import INCOME_WINDOW_TICKS, Intel
 from openra_env.bots.goal_bot.items import HARVESTER, ORE_REFINERY
-from openra_env.bots.goal_bot.pacer import TICKS_PER_MINUTE
 from openra_env.bots.goal_bot.sites import Sites
 from openra_env.models import OpenRAObservation
 
@@ -28,7 +27,7 @@ class Economy(Goal):
         refineries = ORE_REFINERY.owned(obs)
         if refineries != self.refineries:
             self.refineries = refineries
-            self.settled_tick = obs.tick + TICKS_PER_MINUTE
+            self.settled_tick = obs.tick + INCOME_WINDOW_TICKS
             logger.debug(f"{self.name}: Refineries changed count={refineries}, measuring income again from tick={self.settled_tick}")
         income = self.intel.income_per_minute()
         if income is not None:

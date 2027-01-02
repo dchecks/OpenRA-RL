@@ -1,7 +1,7 @@
 from openra_env.bots.goal_bot.capacity import Capacity
 from openra_env.bots.goal_bot.economy import Economy
 from openra_env.bots.goal_bot.goal_bot import GoalBot
-from openra_env.bots.goal_bot.intel import Intel
+from openra_env.bots.goal_bot.intel import INCOME_WINDOW_TICKS, Intel
 from openra_env.bots.goal_bot.items import BARRACKS, ORE_REFINERY, POWER_PLANT, RIFLEMAN, Structure
 from openra_env.bots.goal_bot.pacer import TICKS_PER_MINUTE
 from openra_env.bots.goal_bot.power import Power
@@ -26,6 +26,10 @@ def sites(item: Structure, plots: int = 10) -> Sites:
     return Sites(PlotsDesign(plots), item)
 
 
+def per_window(income_per_minute: int) -> int:
+    return income_per_minute * INCOME_WINDOW_TICKS // TICKS_PER_MINUTE
+
+
 def powered(provided: int, drained: int, production: tuple[ProductionInfoModel, ...] = ()) -> OpenRAObservation:
     return observed(buildings=("fact", "powr", "proc"), production=production).model_copy(update={"economy": EconomyInfo(power_provided=provided, power_drained=drained)})
 
@@ -45,61 +49,69 @@ def test_power_adds_a_plant_whenever_the_surplus_drops_below_its_margin():
     assert bot.decide(powered(100, 90, production=(queued,)).model_copy(update={"tick": 300})).commands == []
 
 
-def test_income_is_measured_over_the_last_game_minute_of_earnings():
-    # Requirement: income per minute comes from the credits earned over the last game minute, and is unknown until a full minute has been seen.
+def test_income_is_measured_per_minute_over_the_last_few_minutes_of_earnings():
+    # Requirement: income per minute comes from the credits earned over the last INCOME_WINDOW_TICKS, which smooths out single harvester unloads,
+    # and is unknown until a full window has been seen.
     intel = Intel()
     intel.update(earning(0, 0))
-    intel.update(earning(TICKS_PER_MINUTE // 2, 400))
+    intel.update(earning(INCOME_WINDOW_TICKS // 2, 400))
     assert intel.income_per_minute() is None
-    intel.update(earning(TICKS_PER_MINUTE, 1000))
-    intel.update(earning(TICKS_PER_MINUTE * 2, 1600))
+    intel.update(earning(INCOME_WINDOW_TICKS, 1000))
+    intel.update(earning(INCOME_WINDOW_TICKS * 2, 4000))
 
-    assert intel.income_per_minute() == 600
+    assert intel.income_per_minute() == round(3000 * TICKS_PER_MINUTE / INCOME_WINDOW_TICKS)
 
 
 def test_economy_keeps_two_harvesters_per_refinery_and_adds_a_refinery_while_income_falls_short():
-    # Requirement: the economy goal keeps two harvesters per refinery; with those running and a full minute's income below its target, it builds another refinery.
+    # Requirement: the economy goal keeps two harvesters per refinery; with those running and a full window's income below its target, it builds another refinery.
     bot = GoalBot()
     bot.goals = [Economy("economy", 1500, bot.intel, sites(ORE_REFINERY))]
 
     assert bot.decide(earning(0, 0, harvester_count=1)).commands == [CommandModel(action=ActionType.TRAIN, item_type="harv")]
-    bot.decide(earning(TICKS_PER_MINUTE, 600))
-    assert bot.decide(earning(TICKS_PER_MINUTE * 2, 1200)).commands == [build("proc")]
+    assert bot.decide(earning(INCOME_WINDOW_TICKS, per_window(600))).commands == [build("proc")]
 
 
-def test_economy_waits_a_minute_after_a_new_refinery_before_judging_income_again():
-    # Requirement: after a refinery is added the economy goal measures a fresh minute of income before it considers another, so it doesn't overbuild on old numbers.
+def test_economy_waits_a_window_after_a_new_refinery_before_judging_income_again():
+    # Requirement: after a refinery is added the economy goal measures a fresh window of income before it considers another, so it doesn't overbuild on old numbers.
     bot = GoalBot()
     bot.goals = [Economy("economy", 5000, bot.intel, sites(ORE_REFINERY))]
     two_refineries = ("fact", "powr", "proc", "proc")
     bot.decide(earning(0, 0))
 
-    assert bot.decide(earning(TICKS_PER_MINUTE, 500, buildings=two_refineries, harvester_count=4)).commands == []
-    assert bot.decide(earning(TICKS_PER_MINUTE * 2, 1500, buildings=two_refineries, harvester_count=4)).commands == [build("proc")]
+    assert bot.decide(earning(INCOME_WINDOW_TICKS, per_window(500), buildings=two_refineries, harvester_count=4)).commands == []
+    assert bot.decide(earning(INCOME_WINDOW_TICKS * 2, per_window(1500), buildings=two_refineries, harvester_count=4)).commands == [build("proc")]
 
 
-def test_economy_is_achieved_when_a_full_minute_of_income_meets_its_target():
+def test_economy_is_achieved_when_a_full_window_of_income_meets_its_target():
     # Requirement: the economy goal is achieved once the measured income per minute reaches its target.
     bot = GoalBot()
-    economy = Economy("economy", 1000, bot.intel, sites(ORE_REFINERY))
-    bot.goals = [economy]
+    bot.goals = [Economy("economy", 1000, bot.intel, sites(ORE_REFINERY))]
     bot.decide(earning(0, 0))
-    bot.decide(earning(TICKS_PER_MINUTE, 1200))
+    bot.decide(earning(INCOME_WINDOW_TICKS, per_window(1200)))
 
     assert "economy" in bot.achieved
 
 
 def test_economy_stays_achieved_through_small_dips_in_income():
-    # Requirement: once met, the economy goal stays achieved until income falls below HOLD_FRACTION of its target, so a lumpy minute doesn't flip it back and forth.
+    # Requirement: once met, the economy goal stays achieved until income falls below HOLD_FRACTION of its target, so lumpy earnings don't flip it back and forth.
     bot = GoalBot()
     bot.goals = [Economy("economy", 1000, bot.intel, sites(ORE_REFINERY))]
     bot.decide(earning(0, 0))
-    bot.decide(earning(TICKS_PER_MINUTE, 1000))
-    bot.decide(earning(TICKS_PER_MINUTE * 2, 1900))
+    bot.decide(earning(INCOME_WINDOW_TICKS, per_window(1000)))
+    bot.decide(earning(INCOME_WINDOW_TICKS * 2, per_window(1000) + per_window(900)))
 
     assert "economy" in bot.achieved
-    bot.decide(earning(TICKS_PER_MINUTE * 3, 2600))
+    bot.decide(earning(INCOME_WINDOW_TICKS * 3, per_window(1000) + per_window(900) + per_window(700)))
     assert "economy" not in bot.achieved
+
+
+def test_economy_adds_refineries_only_where_the_base_design_has_a_site():
+    # Requirement: the economy goal only adds a refinery where the base design has room for one by the ore, so it stops instead of building refineries away from ore.
+    bot = GoalBot()
+    bot.goals = [Economy("economy", 5000, bot.intel, sites(ORE_REFINERY, plots=1))]
+    bot.decide(earning(0, 0))
+
+    assert bot.decide(earning(INCOME_WINDOW_TICKS * 2, per_window(500))).commands == []
 
 
 def test_capacity_sizes_its_producers_from_the_measured_build_time():
@@ -113,15 +125,6 @@ def test_capacity_sizes_its_producers_from_the_measured_build_time():
     assert bot.decide(observed(buildings=("fact", "powr"))).commands == [build("tent")]
     assert bot.decide(observed(tick=200, buildings=("fact", "powr", "tent"), production=(training,))).commands == [build("tent")]
     assert (capacity.build_ticks, capacity.producers_needed()) == (120, 3)
-
-
-def test_economy_adds_refineries_only_where_the_base_design_has_a_site():
-    # Requirement: the economy goal only adds a refinery where the base design has room for one by the ore, so it stops instead of building refineries away from ore.
-    bot = GoalBot()
-    bot.goals = [Economy("economy", 5000, bot.intel, sites(ORE_REFINERY, plots=1))]
-    bot.decide(earning(0, 0))
-
-    assert bot.decide(earning(TICKS_PER_MINUTE * 2, 500)).commands == []
 
 
 def test_new_buildings_go_on_the_cells_the_design_reserved_for_them():

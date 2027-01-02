@@ -8,6 +8,7 @@ from openra_env.models import BuildingInfoModel, OpenRAObservation
 logger = logging.getLogger(__name__)
 
 START_TYPES = ("mcv", "fact")
+INCOME_WINDOW_TICKS = 3 * TICKS_PER_MINUTE
 ENEMY = "enemy"
 
 
@@ -47,12 +48,12 @@ class Intel:
             logger.info(f"{actor_id}: Enemy {building.type} gone owner={building.owner} at={(building.cell_x, building.cell_y)} tick={obs.tick}")
         self.enemy_buildings.update(seen)
         self.earnings.append((obs.tick, obs.economy.earned))
-        while len(self.earnings) > 1 and self.earnings[1][0] <= obs.tick - TICKS_PER_MINUTE:
+        while len(self.earnings) > 1 and self.earnings[1][0] <= obs.tick - INCOME_WINDOW_TICKS:
             self.earnings.popleft()
 
     def income_per_minute(self) -> int | None:
         (first_tick, first_earned), (last_tick, last_earned) = self.earnings[0], self.earnings[-1]
-        if last_tick - first_tick < TICKS_PER_MINUTE:
+        if last_tick - first_tick < INCOME_WINDOW_TICKS:
             return None
         return round((last_earned - first_earned) * TICKS_PER_MINUTE / (last_tick - first_tick))
 
