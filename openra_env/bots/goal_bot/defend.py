@@ -27,7 +27,7 @@ class Defend(MilitaryGoal):
         members = self.squad.members(obs)
         if bool(threats) != self.engaged:
             self.engaged = bool(threats)
-            logger.info(f"{self.name}: {'Engaging' if threats else 'Area clear, returning'} threats={len(threats)} area={self.area.center} squad={len(members)} tick={obs.tick}")
+            logger.info(f"{self.name}: {'Engaging' if threats else 'Area clear, returning'} threats={sorted(enemy.type for enemy in threats)} area={self.area.center} squad={len(members)} tick={obs.tick}")
         commands = []
         if threats:
             target = cell_of(min(threats, key=lambda enemy: self.area.distance_to(cell_of(enemy))))
