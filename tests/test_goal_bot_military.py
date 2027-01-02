@@ -144,3 +144,17 @@ def test_air_defences_go_up_at_the_core_once_enemy_aircraft_are_seen():
     assert bot.decide(scene(available=("agun",))).commands == []
     assert bot.decide(scene(tick=200, enemies=(helicopter,), available=("agun",))).commands == [CommandModel(action=ActionType.BUILD, item_type="agun")]
     assert air.wanted() == AIR_DEFENCES
+
+
+def test_an_enemy_whose_weapon_reaches_what_the_guard_protects_is_engaged_even_from_outside_its_radius():
+    # Requirement: artillery shelling a building inside the guarded area from beyond the guard radius is a threat, and the defenders close on it as a group;
+    # an enemy out of range of everything they protect is left alone.
+    bot = GoalBot()
+    bot.goals = [Defend("guard", Squad({RIFLEMAN: 2}), PATCH)]
+    artillery = UnitInfoModel(actor_id=50, type="arty", cell_x=27, cell_y=10, attack_range=12 * 1024)
+    tank = UnitInfoModel(actor_id=51, type="2tnk", cell_x=35, cell_y=35, attack_range=4864)
+    obs = scene(units=(rifleman(1, (10, 10)), rifleman(2, (11, 10))), enemies=(artillery, tank), available=())
+    obs.buildings = [BuildingInfoModel(actor_id=600, type="powr", cell_x=16, cell_y=10)]
+
+    assert bot.decide(obs).commands == [attack_move(1, (27, 10)), attack_move(2, (27, 10))]
+

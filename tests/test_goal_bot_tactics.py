@@ -3,7 +3,7 @@ import math
 from array import array
 
 from openra_env.bots.goal_bot.attack import Attack
-from openra_env.bots.goal_bot.defend import Defend
+from openra_env.bots.goal_bot.defend import Defend, Garrison
 from openra_env.bots.goal_bot.goal_bot import GoalBot
 from openra_env.bots.goal_bot.items import BARRACKS, RIFLEMAN, WAR_FACTORY
 from openra_env.bots.goal_bot.map_view import Area, distance
@@ -322,3 +322,35 @@ def test_units_near_home_turn_out_when_the_base_is_attacked_and_go_back_to_their
     cleared = scene(700, (rifleman(1, (6, 51), idle=False), rifleman(2, (14, 50), idle=False), rifleman(5, (14, 48), idle=False)) + army, (weap,))
     assert bot.decide(cleared).commands == [move(1, (10, 50)), move(2, (20, 50)), move(5, rally)]
     assert (ore.squad.actor_ids, [(wave.squad.actor_ids, wave.launched) for wave in strike.waves]) == ({2}, [({3, 4}, True), ({5}, False)])
+
+
+def test_a_worn_army_still_marches_out_once_it_has_most_of_two_waves_strength():
+    # Requirement: the massed group marches out when its summed health reaches 80% of two full waves, so a full but slightly damaged army doesn't sit at the rally for good,
+    # while one that has lost a whole unit's worth more holds on.
+    bot, strike, positions = massing()
+    worn = tuple(rifleman(actor_id, RALLY, hp=0.85) for actor_id in range(1, 5))
+
+    assert bot.decide(scene(350, worn[:3] + (rifleman(4, RALLY, hp=0.3),), (FAR_WAR_FACTORY,))).commands == []
+    assert bot.decide(scene(375, worn, (FAR_WAR_FACTORY,))).commands == [attack_move(actor_id, (25, 20)) for actor_id in range(1, 5)]
+
+
+def test_a_garrison_hit_by_an_unseen_attacker_calls_out_help_and_searches_beyond_the_building_until_the_hits_stop():
+    # Requirement: with a building in the base losing health and no attacker in sight, like artillery firing from the fog, the garrison turns out the units near home
+    # and sends its group to the far side of the building hit last, away from home; once the hits have stopped for a while and nothing is in sight it returns to post.
+    bot = GoalBot()
+    garrison = Garrison("guard_base", Squad({RIFLEMAN: 2}), Area((10, 30), 4), bot.intel)
+    ore = Defend("guard_ore", Squad({RIFLEMAN: 1}), Area((14, 36), 2))
+    bot.goals = [garrison, ore]
+    guards = (rifleman(1, (10, 30)), rifleman(2, (11, 30)), rifleman(3, (14, 36)))
+    base = [BuildingInfoModel(actor_id=600, type="fact", cell_x=10, cell_y=30), BuildingInfoModel(actor_id=601, type="powr", cell_x=16, cell_y=30)]
+    calm = scene(100, guards)
+    calm.buildings = base
+    bot.decide(calm)
+    shelled = scene(200, guards)
+    shelled.buildings = [base[0], base[1].model_copy(update={"hp_percent": 0.9})]
+
+    assert bot.decide(shelled).commands == [attack_move(1, (24, 30)), attack_move(2, (24, 30)), move(3, (10, 30))]
+    quiet = scene(500, (rifleman(1, (20, 30), idle=False), rifleman(2, (20, 30), idle=False), rifleman(3, (11, 31))))
+    quiet.buildings = shelled.buildings
+    assert bot.decide(quiet).commands == [move(1, (10, 30)), move(2, (10, 30)), move(3, (14, 36))]
+

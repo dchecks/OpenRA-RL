@@ -84,7 +84,7 @@ class Battlefield:
         self.threats = ThreatMap([building for building in intel.enemy_buildings.values() if building.type in DEFENCE_RANGES])
 
     def router(self, source: tuple[int, int]) -> Router:
-        return Router(self.view, source, self.blocked, self.threats.penalty)
+        return Router(self.view, source, self.blocked - {(source[0] + dx, source[1] + dy) for dx, dy in BUILDING_CELLS}, self.threats.penalty)
 
     def rally(self, start: tuple[int, int], toward: tuple[int, int]) -> tuple[int, int]:
         router = self.router(start)

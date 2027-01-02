@@ -12,6 +12,7 @@ from openra_env.models import BuildingInfoModel, CommandModel, OpenRAObservation
 logger = logging.getLogger(__name__)
 
 ASSAULT_WAVES = 2
+ASSAULT_READINESS = 0.8
 RENDEZVOUS_REACH = 2.0
 MERGE_RADIUS = 2 * GROUP_RADIUS
 
@@ -119,7 +120,7 @@ class Attack(MilitaryGoal):
         return None if self.sweep is None else Objective(self.sweep, SWEEP_REACH)
 
     def assault_strength(self) -> float:
-        return ASSAULT_WAVES * self.squad.size()
+        return ASSAULT_WAVES * self.squad.size() * ASSAULT_READINESS
 
     def set_rally(self, obs: OpenRAObservation, recruits: list[UnitInfoModel]) -> bool:
         objective = self.objective(recruits)
