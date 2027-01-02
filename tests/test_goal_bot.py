@@ -223,10 +223,11 @@ def power_then_riflemen() -> GoalBot:
 
 
 async def test_lower_priority_goals_only_start_what_the_spare_money_covers():
-    # Requirement: the highest-priority goal that wants something always starts it; goals below it only start an item the money left after
-    # everything already in production and started this step can pay for in full, so the army never starves the base.
+    # Requirement: the highest-priority goal that wants something starts it as long as everything already in production is paid for; goals below it
+    # only start an item the money left after everything in production and started this step can pay for in full, so the army never starves the base.
     training = ProductionInfoModel(queue_type="Vehicle", item="harv", progress=0.5, remaining_ticks=300, remaining_cost=550)
 
     assert power_then_riflemen().decide(observed(available=ALLIED_BASE + ["e1"], cash=0)).commands == [build("powr")]
     assert power_then_riflemen().decide(observed(available=ALLIED_BASE + ["e1"], cash=350)).commands == [build("powr")]
     assert power_then_riflemen().decide(observed(available=ALLIED_BASE + ["e1"], cash=950, production=(training,))).commands == [build("powr"), train("e1")]
+    assert power_then_riflemen().decide(observed(available=ALLIED_BASE + ["e1"], cash=500, production=(training,))).commands == []

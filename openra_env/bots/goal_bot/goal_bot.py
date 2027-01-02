@@ -80,7 +80,7 @@ class GoalBot(ObservationBot):
             for want in wants:
                 lane = want.item.lane
                 cost = want.item.cost(obs)
-                if not self.lane_free(obs, lane) or (not leading and funds < cost):
+                if not self.lane_free(obs, lane) or funds < (0 if leading else cost):
                     continue
                 logger.info(f"{goal.name}: Starting {want.item.name} lane={lane} owned={want.item.owned(obs)} target={want.count} at={want.at} cost={cost} funds={funds} tick={obs.tick}")
                 commands.append(want.item.order(obs))

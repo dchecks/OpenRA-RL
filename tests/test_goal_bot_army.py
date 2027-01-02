@@ -5,7 +5,7 @@ from openra_env.bots.goal_bot.intel import SIGHTING_WINDOW_TICKS
 from openra_env.bots.goal_bot.items import SERVICE_DEPOT, WAR_FACTORY, Structure
 from openra_env.bots.goal_bot.map_view import OrePatch
 from openra_env.bots.goal_bot.pacer import ORDER_LATENCY_TICKS
-from openra_env.models import BuildingInfoModel, MapInfoModel, OpenRAObservation, PlayerInfoModel, UnitInfoModel
+from openra_env.models import BuildingInfoModel, EconomyInfo, MapInfoModel, OpenRAObservation, PlayerInfoModel, UnitInfoModel
 from tests.test_goal_bot import CHANNELS, spatial, train
 
 SIZE = 40
@@ -19,11 +19,11 @@ PATCH = OrePatch([(10, 10)])
 
 
 def scene(ours: str, theirs: str, tick: int = 100, available: tuple[str, ...] = ALLIED_ARMY, buildings: tuple[str, ...] = (), units: tuple[UnitInfoModel, ...] = (),
-          enemies: tuple[UnitInfoModel, ...] = (), enemy_buildings: tuple[BuildingInfoModel, ...] = ()) -> OpenRAObservation:
+          enemies: tuple[UnitInfoModel, ...] = (), enemy_buildings: tuple[BuildingInfoModel, ...] = (), cash: int = 0) -> OpenRAObservation:
     players = [PlayerInfoModel(internal_name=OURS, relationship="self", side=ours), PlayerInfoModel(internal_name=THEIRS, relationship="enemy", side=theirs)]
     return OpenRAObservation(tick=tick, players=players, available_production=list(available), buildings=[BuildingInfoModel(actor_id=500 + index, type=kind) for index, kind in enumerate(buildings)],
                              units=list(units), visible_enemies=list(enemies), visible_enemy_buildings=list(enemy_buildings), map_info=MapInfoModel(width=SIZE, height=SIZE),
-                             spatial_map=spatial(SIZE, SIZE), spatial_channels=CHANNELS)
+                             spatial_map=spatial(SIZE, SIZE), spatial_channels=CHANNELS, economy=EconomyInfo(cash=cash))
 
 
 def enemy(actor_id: int, kind: str, owner: str = THEIRS) -> UnitInfoModel:
@@ -135,8 +135,8 @@ def test_a_balanced_squad_trains_its_mix_across_the_infantry_and_vehicle_lanes()
     bot = guarded(8)
     first = (UnitInfoModel(actor_id=1, type="e3", cell_x=10, cell_y=10), UnitInfoModel(actor_id=2, type="2tnk", cell_x=10, cell_y=10))
 
-    assert bot.decide(scene(ALLIED, SOVIET, units=first)).commands == [train("e3"), train("2tnk")]
-    assert bot.decide(scene(ALLIED, SOVIET, tick=100 + ORDER_LATENCY_TICKS, units=first)).commands == [train("e1"), train("arty")]
+    assert bot.decide(scene(ALLIED, SOVIET, units=first, cash=5000)).commands == [train("e3"), train("2tnk")]
+    assert bot.decide(scene(ALLIED, SOVIET, tick=100 + ORDER_LATENCY_TICKS, units=first, cash=5000)).commands == [train("e1"), train("arty")]
 
 
 def test_intel_remembers_enemy_units_seen_in_the_last_few_minutes():
