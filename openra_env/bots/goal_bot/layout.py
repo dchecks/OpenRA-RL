@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import (
-    AA_GUN, BARRACKS, BASE_DEFENCE, CAMO_PILLBOX, CONSTRUCTION_YARD, FLAME_TOWER, ORE_REFINERY, PILLBOX, POWER_PLANT, RADAR_DOME, SAM_SITE, SERVICE_DEPOT, TECH_CENTER, TESLA_COIL, TURRET, WAR_FACTORY,
+    AA_GUN, AIR_DEFENCE, BARRACKS, BASE_DEFENCE, CAMO_PILLBOX, CONSTRUCTION_YARD, FLAME_TOWER, ORE_REFINERY, PILLBOX, POWER_PLANT, RADAR_DOME, SAM_SITE, SERVICE_DEPOT, TECH_CENTER, TESLA_COIL, TURRET, WAR_FACTORY,
     Footprint, Refinery, Structure,
 )
 from openra_env.bots.goal_bot.map_view import NEIGHBOURS, MapView, OrePatch, distance
@@ -94,7 +94,7 @@ class BaseDesign:
         self.plots = [site for site in (self.refinery_site(ORE_REFINERY) for _ in range(REFINERY_PLOTS)) if site is not None]
         self.rules: dict[Structure, Callable[[Structure], tuple[int, int] | None]] = {
             POWER_PLANT: self.behind_site, RADAR_DOME: self.behind_site, TECH_CENTER: self.behind_site, ORE_REFINERY: self.refinery_plot,
-            BARRACKS: self.front_site, WAR_FACTORY: self.front_site, SERVICE_DEPOT: self.front_site, AA_GUN: self.core_site, SAM_SITE: self.core_site,
+            BARRACKS: self.front_site, WAR_FACTORY: self.front_site, SERVICE_DEPOT: self.front_site, AA_GUN: self.core_site, AIR_DEFENCE: self.core_site, SAM_SITE: self.core_site,
             BASE_DEFENCE: self.approach_site, PILLBOX: self.approach_site, CAMO_PILLBOX: self.approach_site, TURRET: self.approach_site, FLAME_TOWER: self.approach_site, TESLA_COIL: self.approach_site,
         }
         logger.info(f"Designed base home={self.home} yard={self.yard} front=({self.front[0]:.2f}, {self.front[1]:.2f}) behind=({self.behind[0]:.1f}, {self.behind[1]:.1f}) "

@@ -1,9 +1,11 @@
+from openra_env.bots.goal_bot.air_defence import AIR_DEFENCES, AirDefence
 from openra_env.bots.goal_bot.defend import Defend
 from openra_env.bots.goal_bot.goal_bot import GoalBot
-from openra_env.bots.goal_bot.items import RIFLEMAN, ROCKET_SOLDIER
+from openra_env.bots.goal_bot.items import AIR_DEFENCE, RIFLEMAN, ROCKET_SOLDIER, Structure
 from openra_env.bots.goal_bot.map_view import OrePatch
 from openra_env.bots.goal_bot.pacer import ORDER_LATENCY_TICKS
 from openra_env.bots.goal_bot.scout import Scout
+from openra_env.bots.goal_bot.sites import Sites
 from openra_env.bots.goal_bot.squad import Squad
 from openra_env.models import ActionType, BuildingInfoModel, CommandModel, MapInfoModel, OpenRAObservation, PlayerInfoModel, UnitInfoModel
 from tests.test_goal_bot import CHANNELS, spatial
@@ -124,3 +126,21 @@ def test_only_defenders_that_can_hit_aircraft_go_after_them():
     assert bot.decide(scene(units=squad, enemies=(helicopter,), available=())).commands == [attack_move(2, (13, 13))]
     engaging = (rifleman(1, (10, 10)), UnitInfoModel(actor_id=2, type="e3", cell_x=12, cell_y=12, is_idle=False))
     assert bot.decide(scene(tick=125, units=engaging, enemies=(helicopter, raider), available=())).commands == [attack_move(1, (14, 12))]
+
+
+class CellsDesign:
+
+    def site(self, item: Structure) -> tuple[int, int] | None:
+        return (5, 5)
+
+
+def test_air_defences_go_up_at_the_core_once_enemy_aircraft_are_seen():
+    # Requirement: no air defence is built until an enemy aircraft has been seen; from then on AIR_DEFENCES of them are kept, the best the faction can build.
+    bot = GoalBot()
+    air = AirDefence("air_defence", Sites(CellsDesign(), AIR_DEFENCE), bot.intel)
+    bot.goals = [air]
+    helicopter = UnitInfoModel(actor_id=80, type="heli", owner=ENEMY, cell_x=20, cell_y=20)
+
+    assert bot.decide(scene(available=("agun",))).commands == []
+    assert bot.decide(scene(tick=200, enemies=(helicopter,), available=("agun",))).commands == [CommandModel(action=ActionType.BUILD, item_type="agun")]
+    assert air.wanted() == AIR_DEFENCES

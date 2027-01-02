@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 
+from openra_env.bots.goal_bot.air_defence import AirDefence
 from openra_env.bots.goal_bot.army import ArmySquad
 from openra_env.bots.goal_bot.attack import Attack
 from openra_env.bots.goal_bot.build_order import BuildOrder
@@ -9,7 +10,7 @@ from openra_env.bots.goal_bot.economy import Economy
 from openra_env.bots.goal_bot.goal import Goal, Want
 from openra_env.bots.goal_bot.headroom import Power, Storage
 from openra_env.bots.goal_bot.intel import Intel
-from openra_env.bots.goal_bot.items import BARRACKS, BASE_DEFENCE, BATTLE_TANK, CONSTRUCTION_YARD, ORE_REFINERY, POWER_PLANT, RADAR_DOME, RIFLEMAN, SERVICE_DEPOT, SILO, TECH_CENTER, WAR_FACTORY
+from openra_env.bots.goal_bot.items import AIR_DEFENCE, BARRACKS, BASE_DEFENCE, BATTLE_TANK, CONSTRUCTION_YARD, ORE_REFINERY, POWER_PLANT, RADAR_DOME, RIFLEMAN, SERVICE_DEPOT, SILO, TECH_CENTER, WAR_FACTORY
 from openra_env.bots.goal_bot.layout import BaseDesign
 from openra_env.bots.goal_bot.map_view import Area
 from openra_env.bots.goal_bot.scout import Scout
@@ -33,8 +34,8 @@ class ScriptedPlanner(Planner):
 
     async def plan(self, obs: OpenRAObservation, intel: Intel) -> list[Goal]:
         design = BaseDesign(obs, intel)
-        plants, refineries, barracks, factories, depots, domes, tech_centers, silos, defences = (
-            Sites(design, item) for item in (POWER_PLANT, ORE_REFINERY, BARRACKS, WAR_FACTORY, SERVICE_DEPOT, RADAR_DOME, TECH_CENTER, SILO, BASE_DEFENCE))
+        plants, refineries, barracks, factories, depots, domes, tech_centers, silos, defences, air_defences = (
+            Sites(design, item) for item in (POWER_PLANT, ORE_REFINERY, BARRACKS, WAR_FACTORY, SERVICE_DEPOT, RADAR_DOME, TECH_CENTER, SILO, BASE_DEFENCE, AIR_DEFENCE))
         base = BuildOrder("base", [Want(CONSTRUCTION_YARD)] + [Want(sites.item, at=sites.want_cell(1)) for sites in (plants, refineries, barracks, factories)])
         tech = BuildOrder("tech", [Want(sites.item, at=sites.want_cell(1)) for sites in (depots, domes, tech_centers)], after=base)
         fortify = BuildOrder("fortify", [Want(BASE_DEFENCE, count, at=defences.want_cell(count)) for count in range(1, BASE_DEFENCES + 1)], after=base)
@@ -43,8 +44,9 @@ class ScriptedPlanner(Planner):
         storage = Storage("storage", silos, after=base)
         economy = Economy("economy", 4000, intel, refineries, after=base)
         guard_base = Defend("guard_base", ArmySquad(intel, 6, planned), Area(intel.home, HOME_RADIUS))
+        air_defence = AirDefence("air_defence", air_defences, intel, after=base)
         scout = Scout("scout", Squad({RIFLEMAN: 1}), intel)
         guard_ore = Defend("guard_ore", ArmySquad(intel, 4, planned), intel.ore_patches[0])
         tank_capacity = Capacity("tank_capacity", factories, BATTLE_TANK, 2, after=tech)
         strike = Attack("strike", ArmySquad(intel, 8, planned), [WAR_FACTORY, BARRACKS, CONSTRUCTION_YARD], intel, after=tech)
-        return [base, power, storage, economy, guard_base, scout, tech, fortify, guard_ore, tank_capacity, strike]
+        return [base, power, storage, economy, guard_base, air_defence, scout, tech, fortify, guard_ore, tank_capacity, strike]
