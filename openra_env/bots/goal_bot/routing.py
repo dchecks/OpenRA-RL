@@ -26,7 +26,7 @@ class Router:
                 neighbour = (cell[0] + dx, cell[1] + dy)
                 if not self.open(neighbour):
                     continue
-                reached = cost + (DIAGONAL_COST if dx and dy else STRAIGHT_COST) + penalty(neighbour)
+                reached = cost + step_cost(dx, dy) + penalty(neighbour)
                 if reached < self.costs.get(neighbour, math.inf):
                     self.costs[neighbour] = reached
                     self.parents[neighbour] = cell
@@ -68,3 +68,7 @@ class Router:
         samples = max(abs(x1 - x0), abs(y1 - y0)) * LINE_SAMPLES_PER_CELL
         line = {(math.floor(x0 + (x1 - x0) * step / samples + 0.5), math.floor(y0 + (y1 - y0) * step / samples + 0.5)) for step in range(samples + 1)}
         return all(self.open(cell) and self.penalty(cell) <= allowed for cell in line - {path[start], path[end]})
+
+
+def step_cost(dx: int, dy: int) -> int:
+    return DIAGONAL_COST if dx and dy else STRAIGHT_COST

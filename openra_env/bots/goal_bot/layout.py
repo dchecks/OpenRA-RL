@@ -1,4 +1,3 @@
-import heapq
 import logging
 import math
 from collections.abc import Callable
@@ -9,6 +8,7 @@ from openra_env.bots.goal_bot.items import (
     Footprint, Refinery, Structure,
 )
 from openra_env.bots.goal_bot.map_view import NEIGHBOURS, MapView, OrePatch, distance
+from openra_env.bots.goal_bot.routing import STRAIGHT_COST, Router, step_cost
 from openra_env.models import OpenRAObservation
 
 logger = logging.getLogger(__name__)
@@ -23,8 +23,6 @@ ORE_MARGIN = 2
 ORE_CELLS_PER_REFINERY = 40
 REFINERY_PLOTS = 4
 NUKE_SPACING = 5
-STRAIGHT_COST = 100
-DIAGONAL_COST = 141
 CLEARANCE = ((0, 0),) + NEIGHBOURS
 
 
@@ -46,32 +44,20 @@ class Approach:
         self.routes = [route]
 
 
-class Paths:
+class Paths(Router):
     def __init__(self, view: MapView, home: tuple[int, int]):
-        self.home = home
-        self.costs = {home: 0}
-        frontier = [(0, home)]
-        while frontier:
-            cost, cell = heapq.heappop(frontier)
-            if cost > self.costs[cell]:
-                continue
-            for dx, dy in NEIGHBOURS:
-                neighbour = (cell[0] + dx, cell[1] + dy)
-                reached = cost + step_cost(dx, dy)
-                if view.inside(neighbour) and view.passable(neighbour) and reached < self.costs.get(neighbour, math.inf):
-                    self.costs[neighbour] = reached
-                    heapq.heappush(frontier, (reached, neighbour))
+        super().__init__(view, home, set(), lambda cell: 0)
 
     def route(self, spawn: tuple[int, int]) -> Route:
         cells = [spawn]
-        while cells[-1] != self.home:
+        while cells[-1] != self.source:
             cell = cells[-1]
             steps = [(cell[0] + dx, cell[1] + dy) for dx, dy in NEIGHBOURS if self.costs.get((cell[0] + dx, cell[1] + dy), math.inf) + step_cost(dx, dy) == self.costs[cell]]
             cells.append(min(steps, key=lambda step: self.off_line(step, spawn)))
         return Route(cells, [self.costs[cell] for cell in cells])
 
     def off_line(self, cell: tuple[int, int], spawn: tuple[int, int]) -> int:
-        return abs((cell[0] - self.home[0]) * (spawn[1] - self.home[1]) - (cell[1] - self.home[1]) * (spawn[0] - self.home[0]))
+        return abs((cell[0] - self.source[0]) * (spawn[1] - self.source[1]) - (cell[1] - self.source[1]) * (spawn[0] - self.source[0]))
 
 
 class BaseDesign:
@@ -232,9 +218,6 @@ class BaseDesign:
 def shifted(site: tuple[int, int], offsets: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return [(site[0] + dx, site[1] + dy) for dx, dy in offsets]
 
-
-def step_cost(dx: int, dy: int) -> int:
-    return DIAGONAL_COST if dx and dy else STRAIGHT_COST
 
 
 def unit(vector: tuple[float, float]) -> tuple[float, float]:
