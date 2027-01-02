@@ -3,6 +3,7 @@ import logging
 from openra_env.bots.base import ObservationBot
 from openra_env.bots.goal_bot.evasion import Evasion
 from openra_env.bots.goal_bot.goal import Goal, Want
+from openra_env.bots.goal_bot.headroom import committed_surplus
 from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import BUILDING_LANE, DEFENSE_LANE
 from openra_env.bots.goal_bot.pacer import Pacer
@@ -86,21 +87,32 @@ class GoalBot(ObservationBot):
     def produce(self, obs: OpenRAObservation, active: list[Goal]) -> list[CommandModel]:
         commands = []
         funds = obs.economy.cash + obs.economy.ore - sum(entry.remaining_cost for entry in obs.production)
+        surplus = committed_surplus(obs)
+        on_hold = 0
         leading = True
         for goal in active:
             wants = goal.next_wants(obs)
             for want in wants:
                 lane = want.item.lane
                 cost = want.item.cost(obs)
+                power = want.item.power(obs)
                 if not self.lane_free(obs, lane) or funds < (0 if leading else cost):
                     continue
-                logger.info(f"{goal.name}: Starting {want.item.name} lane={lane} owned={want.item.owned(obs)} target={want.count} at={want.at} cost={cost} funds={funds} tick={obs.tick}")
+                if power < 0 and surplus + power < 0:
+                    on_hold = max(on_hold, -power)
+                    logger.debug(f"{goal.name}: Holding {want.item.name} reason=power power={power} surplus={surplus} tick={obs.tick}")
+                    continue
+                logger.info(f"{goal.name}: Starting {want.item.name} lane={lane} owned={want.item.owned(obs)} target={want.count} at={want.at} cost={cost} funds={funds} power={power} surplus={surplus} tick={obs.tick}")
                 commands.append(want.item.order(obs))
                 self.jobs[lane] = want
                 self.lanes.hold(lane, obs.tick)
                 funds -= cost
+                surplus += min(power, 0)
             if wants:
                 leading = False
+        if on_hold != self.intel.power_on_hold:
+            logger.info(f"Power for buildings held back changed from={self.intel.power_on_hold} to={on_hold} tick={obs.tick}")
+        self.intel.power_on_hold = on_hold
         return commands
 
     def place_finished(self, obs: OpenRAObservation) -> list[CommandModel]:

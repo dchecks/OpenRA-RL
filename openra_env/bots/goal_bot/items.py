@@ -9,6 +9,10 @@ VEHICLE_LANE = "Vehicle"
 DEPLOY_LANE = "Deploy"
 EMPTY_CELL = "_"
 PASSABLE_CELL = "="
+POWER = {
+    "powr": 100, "apwr": 200, "proc": -30, "silo": -10, "tent": -20, "barr": -20, "weap": -30, "fix": -30, "dome": -40, "atek": -200, "stek": -100,
+    "pbox": -20, "hbox": -20, "gun": -40, "ftur": -20, "tsla": -80, "agun": -50, "sam": -40,
+}
 COSTS = {
     "fact": 2000, "powr": 300, "apwr": 500, "proc": 1400, "silo": 150, "tent": 500, "barr": 500, "weap": 2000, "fix": 1200, "dome": 1500, "atek": 1500, "stek": 1500,
     "pbox": 600, "hbox": 750, "gun": 800, "ftur": 600, "tsla": 1200, "agun": 800, "sam": 700,
@@ -41,6 +45,9 @@ class Item(ABC):
     def cost(self, obs: OpenRAObservation) -> int:
         ...
 
+    def power(self, obs: OpenRAObservation) -> int:
+        return 0
+
 
 class Footprint:
     def __init__(self, rows: str):
@@ -67,6 +74,9 @@ class ProducedItem(Item):
 
     def cost(self, obs: OpenRAObservation) -> int:
         return COSTS[self.choice(obs)]
+
+    def power(self, obs: OpenRAObservation) -> int:
+        return POWER.get(self.choice(obs), 0)
 
 
 class Structure(ProducedItem):
@@ -105,6 +115,9 @@ class DeployedStructure(Structure):
         return CommandModel(action=ActionType.DEPLOY, actor_id=self.idle_source(obs).actor_id)
 
     def cost(self, obs: OpenRAObservation) -> int:
+        return 0
+
+    def power(self, obs: OpenRAObservation) -> int:
         return 0
 
     def idle_source(self, obs: OpenRAObservation) -> UnitInfoModel | None:

@@ -27,6 +27,7 @@ class Intel:
         self.view: MapView | None = None
         self.earnings: deque[tuple[int, int]] = deque()
         self.building_health: dict[int, float] = {}
+        self.power_on_hold = 0
         self.hit_at: dict[int, int] = {}
 
     def survey(self, obs: OpenRAObservation):

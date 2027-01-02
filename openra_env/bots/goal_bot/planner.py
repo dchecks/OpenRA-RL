@@ -12,6 +12,7 @@ from openra_env.bots.goal_bot.headroom import Power, Storage
 from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import AIR_DEFENCE, BARRACKS, BASE_DEFENCE, BATTLE_TANK, BEST_POWER_PLANT, CONSTRUCTION_YARD, ORE_REFINERY, POWER_PLANT, RADAR_DOME, RIFLEMAN, SERVICE_DEPOT, SILO, TECH_CENTER, WAR_FACTORY
 from openra_env.bots.goal_bot.layout import BaseDesign
+from openra_env.bots.goal_bot.load_shedding import LoadShedding
 from openra_env.bots.goal_bot.map_view import Area
 from openra_env.bots.goal_bot.repairs import Repairs
 from openra_env.bots.goal_bot.scout import Scout
@@ -41,9 +42,10 @@ class ScriptedPlanner(Planner):
         tech = BuildOrder("tech", [Want(sites.item, at=sites.want_cell(1)) for sites in (domes, depots, tech_centers)], after=base)
         fortify = BuildOrder("fortify", [Want(BASE_DEFENCE, count, at=defences.want_cell(count)) for count in range(1, BASE_DEFENCES + 1)], after=base)
         planned = (BARRACKS, WAR_FACTORY, SERVICE_DEPOT, RADAR_DOME, TECH_CENTER)
-        power = Power("power", 30, Sites(design, BEST_POWER_PLANT), after=base)
+        power = Power("power", 30, Sites(design, BEST_POWER_PLANT), intel, after=base)
         storage = Storage("storage", silos, after=base)
         repairs = Repairs("repairs", after=base)
+        load_shedding = LoadShedding("load_shedding", intel, after=base)
         economy = Economy("economy", 4000, intel, refineries, after=base)
         guard_base = Garrison("guard_base", ArmySquad(intel, 6, planned), Area(intel.home, HOME_RADIUS), intel)
         air_defence = AirDefence("air_defence", air_defences, intel, after=base)
@@ -52,4 +54,4 @@ class ScriptedPlanner(Planner):
         guard_ore = [Defend("guard_ore", ArmySquad(intel, 4, planned), outlying[0])] if outlying else []
         tank_capacity = Capacity("tank_capacity", factories, BATTLE_TANK, 2, after=tech)
         strike = Attack("strike", ArmySquad(intel, 8, planned), [WAR_FACTORY, BARRACKS, CONSTRUCTION_YARD], intel, after=tech)
-        return [base, power, repairs, storage, economy, guard_base, air_defence, scout, tech, fortify] + guard_ore + [tank_capacity, strike]
+        return [base, power, load_shedding, repairs, storage, economy, guard_base, air_defence, scout, tech, fortify] + guard_ore + [tank_capacity, strike]

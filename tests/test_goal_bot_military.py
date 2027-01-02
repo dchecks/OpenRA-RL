@@ -7,7 +7,7 @@ from openra_env.bots.goal_bot.pacer import ORDER_LATENCY_TICKS
 from openra_env.bots.goal_bot.scout import Scout
 from openra_env.bots.goal_bot.sites import Sites
 from openra_env.bots.goal_bot.squad import Squad
-from openra_env.models import ActionType, BuildingInfoModel, CommandModel, MapInfoModel, OpenRAObservation, PlayerInfoModel, UnitInfoModel
+from openra_env.models import ActionType, BuildingInfoModel, CommandModel, EconomyInfo, MapInfoModel, OpenRAObservation, PlayerInfoModel, UnitInfoModel
 from tests.test_goal_bot import CHANNELS, spatial
 
 SIZE = 40
@@ -141,8 +141,10 @@ def test_air_defences_go_up_at_the_core_once_enemy_aircraft_are_seen():
     bot.goals = [air]
     helicopter = UnitInfoModel(actor_id=80, type="heli", owner=ENEMY, cell_x=20, cell_y=20)
 
-    assert bot.decide(scene(available=("agun",))).commands == []
-    assert bot.decide(scene(tick=200, enemies=(helicopter,), available=("agun",))).commands == [CommandModel(action=ActionType.BUILD, item_type="agun")]
+    powered = EconomyInfo(power_provided=100)
+
+    assert bot.decide(scene(available=("agun",)).model_copy(update={"economy": powered})).commands == []
+    assert bot.decide(scene(tick=200, enemies=(helicopter,), available=("agun",)).model_copy(update={"economy": powered})).commands == [CommandModel(action=ActionType.BUILD, item_type="agun")]
     assert air.wanted() == AIR_DEFENCES
 
 

@@ -3,10 +3,13 @@ from openra_env.bots.goal_bot.economy import Economy
 from openra_env.bots.goal_bot.goal_bot import GoalBot
 from openra_env.bots.goal_bot.headroom import Power, Storage
 from openra_env.bots.goal_bot.intel import INCOME_WINDOW_TICKS, Intel
-from openra_env.bots.goal_bot.items import BARRACKS, BEST_POWER_PLANT, ORE_REFINERY, POWER_PLANT, RIFLEMAN, Structure
+from openra_env.bots.goal_bot.build_order import BuildOrder
+from openra_env.bots.goal_bot.goal import Want
+from openra_env.bots.goal_bot.items import BARRACKS, BASE_DEFENCE, BEST_POWER_PLANT, ORE_REFINERY, POWER_PLANT, RIFLEMAN, Structure
+from openra_env.bots.goal_bot.load_shedding import LoadShedding
 from openra_env.bots.goal_bot.pacer import TICKS_PER_MINUTE
 from openra_env.bots.goal_bot.sites import Sites
-from openra_env.models import ActionType, CommandModel, EconomyInfo, OpenRAObservation, ProductionInfoModel
+from openra_env.models import ActionType, BuildingInfoModel, CommandModel, EconomyInfo, OpenRAObservation, ProductionInfoModel
 from tests.test_goal_bot import ALLIED_BASE, build, harvesters, observed
 
 
@@ -35,13 +38,14 @@ def powered(provided: int, drained: int, production: tuple[ProductionInfoModel, 
 
 
 def earning(tick: int, earned: int, buildings: tuple[str, ...] = ("fact", "powr", "proc"), harvester_count: int = 2) -> OpenRAObservation:
-    return observed(tick=tick, buildings=buildings, units=harvesters(harvester_count), available=ALLIED_BASE + ["harv"]).model_copy(update={"economy": EconomyInfo(earned=earned)})
+    obs = observed(tick=tick, buildings=buildings, units=harvesters(harvester_count), available=ALLIED_BASE + ["harv"])
+    return obs.model_copy(update={"economy": obs.economy.model_copy(update={"earned": earned})})
 
 
 def test_power_adds_a_plant_whenever_the_surplus_drops_below_its_margin():
     # Requirement: the power goal keeps power provided minus drained at or above its margin, building one power plant at a time until it is.
     bot = GoalBot()
-    bot.goals = [Power("power", 30, sites(POWER_PLANT))]
+    bot.goals = [Power("power", 30, sites(POWER_PLANT), bot.intel)]
     queued = ProductionInfoModel(queue_type="Building", item="powr", progress=0.2, remaining_ticks=300)
 
     assert bot.decide(powered(100, 80)).commands == [build("powr")]
@@ -50,7 +54,8 @@ def test_power_adds_a_plant_whenever_the_surplus_drops_below_its_margin():
 
 
 def stocked(ore: int, capacity: int) -> OpenRAObservation:
-    return observed(buildings=("fact", "powr", "proc"), available=ALLIED_BASE + ["silo"]).model_copy(update={"economy": EconomyInfo(ore=ore, resource_capacity=capacity)})
+    obs = observed(buildings=("fact", "powr", "proc"), available=ALLIED_BASE + ["silo"])
+    return obs.model_copy(update={"economy": obs.economy.model_copy(update={"ore": ore, "resource_capacity": capacity})})
 
 
 def test_storage_adds_a_silo_when_stored_ore_nears_capacity():
@@ -66,7 +71,7 @@ def test_power_uses_basic_plants_only_against_low_power_and_advanced_ones_for_he
     # Requirement: basic power plants are only built to get out of low power; the margin above that is kept with advanced power plants once they can be built.
     def best_power() -> GoalBot:
         bot = GoalBot()
-        bot.goals = [Power("power", 30, sites(BEST_POWER_PLANT))]
+        bot.goals = [Power("power", 30, sites(BEST_POWER_PLANT), bot.intel)]
         return bot
 
     assert best_power().decide(powered(100, 80)).commands == []
@@ -156,9 +161,39 @@ def test_new_buildings_go_on_the_cells_the_design_reserved_for_them():
     # Requirement: a goal that adds buildings asks the base design for the cell of each new one, once, and the building is placed there.
     bot = GoalBot()
     plants = sites(POWER_PLANT)
-    bot.goals = [Power("power", 30, plants)]
+    bot.goals = [Power("power", 30, plants, bot.intel)]
     bot.decide(powered(100, 80))
     finished = ProductionInfoModel(queue_type="Building", item="powr", progress=1.0, remaining_ticks=0)
 
     assert bot.decide(powered(100, 80, production=(finished,)).model_copy(update={"tick": 200})).commands == [CommandModel(action=ActionType.PLACE_BUILDING, item_type="powr", target_x=59, target_y=50)]
     assert plants.reserved == {2: (59, 50)}
+
+
+def test_a_power_hungry_building_waits_while_a_power_plant_goes_up_first():
+    # Requirement: a building whose drain would put the base into low power isn't started, not even alongside the plant that will power it; the power goal
+    # sees what's held back and builds a plant first, and the building goes ahead once that plant is standing.
+    bot = GoalBot()
+    bot.goals = [Power("power", 30, sites(BEST_POWER_PLANT), bot.intel), BuildOrder("fortify", [Want(BASE_DEFENCE)])]
+    base = ("fact", "powr", "proc", "weap")
+
+    assert bot.decide(observed(buildings=base, available=ALLIED_BASE + ["tsla"], cash=5000)).commands == []
+    assert bot.intel.power_on_hold == 80
+    assert bot.decide(observed(tick=200, buildings=base, available=ALLIED_BASE + ["tsla"], cash=5000)).commands == [build("powr")]
+    assert bot.decide(observed(tick=300, buildings=base + ("powr",), available=ALLIED_BASE + ["tsla"], cash=5000)).commands == [build("tsla")]
+
+
+def shed_scene(tick: int, provided: int, drained: int, powered: bool = True, attacked: bool = False) -> OpenRAObservation:
+    dome = BuildingInfoModel(actor_id=60, type="dome", is_powered=powered, hp_percent=0.5 if attacked else 1.0)
+    coil = BuildingInfoModel(actor_id=61, type="tsla")
+    return OpenRAObservation(tick=tick, buildings=[dome, coil], economy=EconomyInfo(power_provided=provided, power_drained=drained))
+
+
+def test_low_power_switches_off_the_radar_first_and_back_on_when_power_returns():
+    # Requirement: in low power the least important consumers are switched off one at a time, the radar dome first, and switched back on once the
+    # surplus covers them again.
+    bot = GoalBot()
+    bot.goals = [LoadShedding("load_shedding", bot.intel)]
+
+    assert bot.decide(shed_scene(100, 100, 120)).commands == [CommandModel(action=ActionType.POWER_DOWN, actor_id=60)]
+    assert bot.decide(shed_scene(200, 100, 80, powered=False)).commands == []
+    assert bot.decide(shed_scene(300, 200, 80, powered=False)).commands == [CommandModel(action=ActionType.POWER_DOWN, actor_id=60)]
