@@ -1,8 +1,9 @@
 from abc import ABC, abstractmethod
 
 from openra_env.bots.goal_bot.items import Item
+from openra_env.bots.goal_bot.map_view import Area
 from openra_env.bots.goal_bot.squad import Squad
-from openra_env.models import CommandModel, OpenRAObservation
+from openra_env.models import CommandModel, OpenRAObservation, UnitInfoModel
 
 
 class Want:
@@ -41,6 +42,12 @@ class Goal(ABC):
         return []
 
     def orders(self, obs: OpenRAObservation) -> list[CommandModel]:
+        return []
+
+    def turn_out(self, obs: OpenRAObservation, goals: list["Goal"]):
+        pass
+
+    def spare(self, obs: OpenRAObservation, area: Area) -> list[UnitInfoModel]:
         return []
 
     def next_wants(self, obs: OpenRAObservation) -> list[Want]:

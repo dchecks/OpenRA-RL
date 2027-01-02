@@ -42,6 +42,8 @@ class GoalBot(ObservationBot):
         self.track_achieved(obs)
         active = [goal for goal in self.goals if goal.name not in self.achieved and goal.ready(obs)]
         self.muster(obs, active)
+        for goal in active:
+            goal.turn_out(obs, active)
         commands = self.place_finished(obs) + self.produce(obs, active)
         for goal in active:
             commands += goal.orders(obs)

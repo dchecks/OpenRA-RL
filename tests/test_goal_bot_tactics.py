@@ -3,9 +3,10 @@ import math
 from array import array
 
 from openra_env.bots.goal_bot.attack import Attack
+from openra_env.bots.goal_bot.defend import Defend
 from openra_env.bots.goal_bot.goal_bot import GoalBot
 from openra_env.bots.goal_bot.items import BARRACKS, RIFLEMAN, WAR_FACTORY
-from openra_env.bots.goal_bot.map_view import distance
+from openra_env.bots.goal_bot.map_view import Area, distance
 from openra_env.bots.goal_bot.pacer import ORDER_LATENCY_TICKS
 from openra_env.bots.goal_bot.squad import Squad
 from openra_env.bots.goal_bot.tactics import DEFENCE_RANGES, LONGEST_LEG, SAFETY_MARGIN, SWEEP_REACH, Battlefield, Objective
@@ -304,3 +305,24 @@ def test_with_no_building_left_in_sight_the_campaign_sweeps_the_enemy_start_posi
 
     assert distance(targets(issued, 1)[-1], (36, 36)) <= SWEEP_REACH
     assert "strike" in bot.achieved
+
+
+def test_units_near_home_turn_out_when_the_base_is_attacked_and_go_back_to_their_own_goals_after():
+    # Requirement: with an enemy inside the home area, the base guard takes in a guard with a quiet post nearby and the strike's forming squad at its rally,
+    # never a fielded wave; they gather on the guard before fighting, and once the base is clear they go back to their own posts, still in their own squads.
+    bot = GoalBot()
+    home, ore = Defend("guard_base", Squad({RIFLEMAN: 1}), Area((10, 50), 6)), Defend("guard_ore", Squad({RIFLEMAN: 1}), Area((20, 50), 2))
+    strike = Attack("strike", Squad({RIFLEMAN: 2}), [WAR_FACTORY], bot.intel)
+    bot.goals = [home, ore, strike]
+    weap = building(900, "weap", (50, 40))
+    rally = (22, 46)
+    bot.decide(scene(100, (rifleman(1, (10, 50)), rifleman(2, (20, 50)), rifleman(3, (12, 46)), rifleman(4, (12, 46))), (weap,)))
+    bot.decide(scene(200, (rifleman(1, (10, 50)), rifleman(2, (20, 50)), rifleman(3, rally), rifleman(4, rally), rifleman(5, (12, 46))), (weap,)))
+    wave = (rifleman(3, rally, idle=False), rifleman(4, rally, idle=False))
+    attacked = scene(300, (rifleman(1, (10, 50)), rifleman(2, (20, 50)), rifleman(5, rally)) + wave, (weap,))
+    attacked.visible_enemies = [UnitInfoModel(actor_id=50, type="e1", cell_x=4, cell_y=52)]
+
+    assert bot.decide(attacked).commands == [attack_move(1, (4, 52)), move(2, (10, 50)), move(5, (10, 50))]
+    cleared = scene(400, (rifleman(1, (6, 51), idle=False), rifleman(2, (14, 50), idle=False), rifleman(5, (14, 48), idle=False)) + wave, (weap,))
+    assert bot.decide(cleared).commands == [move(1, (10, 50)), move(2, (20, 50)), move(5, rally)]
+    assert (ore.squad.actor_ids, strike.squad.actor_ids, [wave.squad.actor_ids for wave in strike.waves]) == ({2}, {5}, [{3, 4}])

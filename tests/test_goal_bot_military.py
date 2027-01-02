@@ -1,6 +1,6 @@
 from openra_env.bots.goal_bot.defend import Defend
 from openra_env.bots.goal_bot.goal_bot import GoalBot
-from openra_env.bots.goal_bot.items import RIFLEMAN
+from openra_env.bots.goal_bot.items import RIFLEMAN, ROCKET_SOLDIER
 from openra_env.bots.goal_bot.map_view import OrePatch
 from openra_env.bots.goal_bot.pacer import ORDER_LATENCY_TICKS
 from openra_env.bots.goal_bot.scout import Scout
@@ -88,11 +88,39 @@ def test_intel_remembers_enemy_buildings_under_fog_and_forgets_destroyed_ones():
     assert bot.intel.enemy_buildings == {}
 
 
-def test_defend_holds_at_its_patch_and_attacks_enemies_that_come_near():
-    # Requirement: the defenders return to their ore patch when idle elsewhere, attack-move onto enemies that come within reach of it, and ignore enemies far away.
+def test_defenders_engage_together_from_their_post_and_a_newcomer_joins_them_before_fighting():
+    # Requirement: defenders hold their post and ignore enemies far away; with an enemy in reach the members at the post attack-move onto it together,
+    # while a member still on its way keeps heading for the group and only engages once it has joined it, never charging in alone.
     bot = GoalBot()
-    bot.goals = [Defend("guard", Squad({RIFLEMAN: 1}), PATCH)]
+    bot.goals = [Defend("guard", Squad({RIFLEMAN: 3}), PATCH)]
     raider, far_away = UnitInfoModel(actor_id=50, type="e1", cell_x=14, cell_y=12), UnitInfoModel(actor_id=51, type="e1", cell_x=35, cell_y=35)
+    at_post = (rifleman(1, (10, 10)), rifleman(2, (11, 10)))
 
-    assert bot.decide(scene(units=(rifleman(1, (20, 20)),), enemies=(far_away,), available=())).commands == [move(1, (10, 10))]
-    assert bot.decide(scene(tick=100 + ORDER_LATENCY_TICKS, units=(rifleman(1, (18, 18), idle=False),), enemies=(raider, far_away), available=())).commands == [attack_move(1, (14, 12))]
+    assert bot.decide(scene(units=at_post + (rifleman(3, (20, 20)),), enemies=(far_away,), available=())).commands == [move(3, (10, 10))]
+    assert bot.decide(scene(tick=125, units=at_post + (rifleman(3, (18, 18), idle=False),), enemies=(raider, far_away), available=())).commands == [attack_move(1, (14, 12)), attack_move(2, (14, 12))]
+    fighting = (rifleman(1, (13, 12), idle=False), rifleman(2, (13, 12), idle=False))
+    assert bot.decide(scene(tick=150, units=fighting + (rifleman(3, (16, 16), idle=False),), enemies=(raider,), available=())).commands == [move(3, (13, 12))]
+    assert bot.decide(scene(tick=175, units=fighting + (rifleman(3, (14, 14), idle=False),), enemies=(raider,), available=())).commands == [attack_move(3, (14, 12))]
+
+
+def test_defenders_return_to_their_post_as_soon_as_a_threat_disappears():
+    # Requirement: a threat that drops out of sight, like a stealth tank cloaking again, is not chased; every defender heads back to its post at once.
+    bot = GoalBot()
+    bot.goals = [Defend("guard", Squad({RIFLEMAN: 2}), PATCH)]
+    stealth_tank = UnitInfoModel(actor_id=50, type="stnk", cell_x=14, cell_y=12)
+
+    bot.decide(scene(units=(rifleman(1, (10, 10)), rifleman(2, (11, 10))), enemies=(stealth_tank,), available=()))
+    assert bot.decide(scene(tick=125, units=(rifleman(1, (13, 12), idle=False), rifleman(2, (14, 13), idle=False)), available=())).commands == [move(1, (10, 10)), move(2, (10, 10))]
+
+
+def test_only_defenders_that_can_hit_aircraft_go_after_them():
+    # Requirement: units whose weapons can't reach aircraft stay on post against a helicopter while the rocket soldier engages it;
+    # with a ground raider there too, the ground-only units take the raider.
+    bot = GoalBot()
+    bot.goals = [Defend("guard", Squad({RIFLEMAN: 1, ROCKET_SOLDIER: 1}), PATCH)]
+    squad = (rifleman(1, (10, 10)), UnitInfoModel(actor_id=2, type="e3", cell_x=10, cell_y=10, is_idle=True))
+    helicopter, raider = UnitInfoModel(actor_id=50, type="heli", cell_x=13, cell_y=13), UnitInfoModel(actor_id=51, type="e1", cell_x=14, cell_y=12)
+
+    assert bot.decide(scene(units=squad, enemies=(helicopter,), available=())).commands == [attack_move(2, (13, 13))]
+    engaging = (rifleman(1, (10, 10)), UnitInfoModel(actor_id=2, type="e3", cell_x=12, cell_y=12, is_idle=False))
+    assert bot.decide(scene(tick=125, units=engaging, enemies=(helicopter, raider), available=())).commands == [attack_move(1, (14, 12))]

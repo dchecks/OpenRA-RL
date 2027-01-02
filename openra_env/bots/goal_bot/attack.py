@@ -3,10 +3,10 @@ import logging
 from openra_env.bots.goal_bot.goal import Goal
 from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import Structure
-from openra_env.bots.goal_bot.map_view import distance
+from openra_env.bots.goal_bot.map_view import Area, distance
 from openra_env.bots.goal_bot.military import MilitaryGoal
 from openra_env.bots.goal_bot.squad import Squad
-from openra_env.bots.goal_bot.tactics import DEFENCE_RANGES, GROUP_RADIUS, SWEEP_REACH, Battlefield, Group, Objective, Wave
+from openra_env.bots.goal_bot.tactics import DEFENCE_RANGES, GROUP_RADIUS, SWEEP_REACH, Battlefield, Group, Objective, Wave, callable_to
 from openra_env.models import BuildingInfoModel, CommandModel, OpenRAObservation, UnitInfoModel
 
 logger = logging.getLogger(__name__)
@@ -31,6 +31,7 @@ class Attack(MilitaryGoal):
         self.posted: Objective | None = None
         self.front: Wave | None = None
         self.peak = 0.0
+        self.lent: set[int] = set()
         self.raised = 1
         self.forming = Wave(f"{name} wave 1", squad, intel, self.pacer, None)
         self.waves: list[Wave] = []
@@ -43,6 +44,7 @@ class Attack(MilitaryGoal):
 
     def observe(self, obs: OpenRAObservation):
         super().observe(obs)
+        self.lent = set()
         for wave in self.waves:
             wave.squad.observe(obs, self.name)
         if self.target_id != 0 and self.target_id not in self.intel.enemy_buildings:
@@ -69,13 +71,20 @@ class Attack(MilitaryGoal):
             return []
         self.watch_defences(obs)
         self.place_post(obs)
-        if recruits and len(recruits) >= self.squad.size():
+        if recruits and len(recruits) >= self.squad.size() and not self.lent:
             self.field(obs)
-        commands = self.forming.hold(obs, self.rally)
+        self.forming.station(self.rally)
+        commands = self.forming.regroup(obs, [recruit for recruit in self.squad.members(obs) if recruit.actor_id not in self.lent])
         for wave in list(self.waves):
             commands += self.lead_front(obs, wave) if wave is self.front else self.bring_up(obs, wave)
         self.merge(obs)
         return commands
+
+    def spare(self, obs: OpenRAObservation, area: Area) -> list[UnitInfoModel]:
+        spared = [recruit for recruit in callable_to(area, self.squad.members(obs)) if recruit.actor_id not in self.lent]
+        self.lent |= {recruit.actor_id for recruit in spared}
+        self.forming.errands.forget(self.lent)
+        return spared
 
     def standing(self) -> list[BuildingInfoModel]:
         return [building for building in self.intel.enemy_buildings.values() if building.actor_id not in self.unreachable]

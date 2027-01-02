@@ -2,7 +2,7 @@ import logging
 import math
 
 from openra_env.bots.goal_bot.intel import Intel
-from openra_env.bots.goal_bot.map_view import NEIGHBOURS, distance
+from openra_env.bots.goal_bot.map_view import NEIGHBOURS, Area, distance
 from openra_env.bots.goal_bot.military import cell_of
 from openra_env.bots.goal_bot.pacer import Pacer
 from openra_env.bots.goal_bot.routing import Router
@@ -21,6 +21,9 @@ LONGEST_LEG = 10
 RALLY_DISTANCE = 10
 POST_STANDOFF = 12
 SWEEP_REACH = 4.0
+AIRCRAFT = ("badr", "mig", "yak", "tran", "heli", "hind", "u2", "mh60")
+AIR_DEFENDERS = ("e3", "4tnk", "ftrk")
+TURN_OUT_RANGE = 10
 
 
 class ThreatMap:
@@ -135,12 +138,30 @@ class Group:
         return all(distance(cell_of(member), cell) <= GROUP_RADIUS for member in self.members)
 
 
+class Errands:
+    def __init__(self, pacer: Pacer):
+        self.pacer = pacer
+        self.current: dict[int, str] = {}
+
+    def due(self, obs: OpenRAObservation, member: UnitInfoModel, errand: str, arrived: bool) -> bool:
+        return self.pacer.ready(member.actor_id, obs.tick) and (self.current.get(member.actor_id) != errand or (member.is_idle and not arrived))
+
+    def send(self, obs: OpenRAObservation, member: UnitInfoModel, errand: str, command: CommandModel) -> list[CommandModel]:
+        self.current[member.actor_id] = errand
+        self.pacer.hold(member.actor_id, obs.tick)
+        return [command]
+
+    def forget(self, actor_ids: set[int]):
+        for actor_id in actor_ids:
+            self.current.pop(actor_id, None)
+
+
 class Wave:
     def __init__(self, name: str, squad: Squad, intel: Intel, pacer: Pacer, muster: tuple[int, int] | None):
         self.name = name
         self.squad = squad
         self.intel = intel
-        self.pacer = pacer
+        self.errands = Errands(pacer)
         self.muster = muster
         self.retreat: Router | None = None
         self.launched = False
@@ -151,7 +172,6 @@ class Wave:
         self.plans = 0
         self.leg = 0
         self.progress: dict[int, int] = {}
-        self.errands: dict[int, str] = {}
 
     def group(self, obs: OpenRAObservation) -> Group:
         return Group(self.squad.members(obs))
@@ -230,8 +250,8 @@ class Wave:
             step = min(self.progress[member.actor_id] + 1, self.leg)
             waypoint = plan.legs[step]
             errand = f"leg {self.plans}.{step}"
-            if self.due(obs, member, errand, distance(cell_of(member), waypoint) <= GROUP_RADIUS):
-                commands += self.send(obs, member, errand, CommandModel(action=ActionType.ATTACK_MOVE, actor_id=member.actor_id, target_x=waypoint[0], target_y=waypoint[1]))
+            if self.errands.due(obs, member, errand, distance(cell_of(member), waypoint) <= GROUP_RADIUS):
+                commands += self.errands.send(obs, member, errand, CommandModel(action=ActionType.ATTACK_MOVE, actor_id=member.actor_id, target_x=waypoint[0], target_y=waypoint[1]))
         return commands
 
     def track(self, obs: OpenRAObservation, group: Group):
@@ -268,8 +288,8 @@ class Wave:
             else:
                 command = CommandModel(action=ActionType.ATTACK_MOVE, actor_id=member.actor_id, target_x=closing[0], target_y=closing[1])
             errand = f"{command.action.value} {objective.actor_id}"
-            if self.due(obs, member, errand, False):
-                commands += self.send(obs, member, errand, command)
+            if self.errands.due(obs, member, errand, False):
+                commands += self.errands.send(obs, member, errand, command)
         return commands
 
     def regroup(self, obs: OpenRAObservation, members: list[UnitInfoModel]) -> list[CommandModel]:
@@ -277,11 +297,11 @@ class Wave:
         commands = []
         for member in members:
             cell = cell_of(member)
-            if not self.due(obs, member, errand, distance(cell, self.muster) <= GROUP_RADIUS):
+            if not self.errands.due(obs, member, errand, distance(cell, self.muster) <= GROUP_RADIUS):
                 continue
             step = self.toward_muster(obs, cell)
             if step is not None:
-                commands += self.send(obs, member, errand, CommandModel(action=ActionType.MOVE, actor_id=member.actor_id, target_x=step[0], target_y=step[1]))
+                commands += self.errands.send(obs, member, errand, CommandModel(action=ActionType.MOVE, actor_id=member.actor_id, target_x=step[0], target_y=step[1]))
         return commands
 
     def toward_muster(self, obs: OpenRAObservation, cell: tuple[int, int]) -> tuple[int, int] | None:
@@ -292,13 +312,9 @@ class Wave:
             return None
         return next(iter(self.retreat.waypoints(self.retreat.path(entry)[::-1], LONGEST_LEG)), self.muster)
 
-    def due(self, obs: OpenRAObservation, member: UnitInfoModel, errand: str, arrived: bool) -> bool:
-        return self.pacer.ready(member.actor_id, obs.tick) and (self.errands.get(member.actor_id) != errand or (member.is_idle and not arrived))
 
-    def send(self, obs: OpenRAObservation, member: UnitInfoModel, errand: str, command: CommandModel) -> list[CommandModel]:
-        self.errands[member.actor_id] = errand
-        self.pacer.hold(member.actor_id, obs.tick)
-        return [command]
+def callable_to(area: Area, units: list[UnitInfoModel]) -> list[UnitInfoModel]:
+    return [unit for unit in units if area.distance_to(cell_of(unit)) <= area.radius + TURN_OUT_RANGE]
 
 
 def disc(center: tuple[int, int], radius: float) -> list[tuple[int, int]]:
