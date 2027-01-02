@@ -38,5 +38,5 @@ class ScriptedPlanner(Planner):
         guard_ore = Defend("guard_ore", ArmySquad(intel, 4, planned), intel.ore_patches[0])
         economy = Economy("economy", 4000, intel, refineries, after=base)
         tank_capacity = Capacity("tank_capacity", factories, BATTLE_TANK, 2, after=tech)
-        strike = Attack("strike", ArmySquad(intel, 8, planned), WAR_FACTORY, intel, after=tech)
+        strike = Attack("strike", ArmySquad(intel, 8, planned), [WAR_FACTORY, BARRACKS, CONSTRUCTION_YARD], intel, after=tech)
         return [base, power, storage, tech, scout, guard_ore, economy, tank_capacity, strike]
