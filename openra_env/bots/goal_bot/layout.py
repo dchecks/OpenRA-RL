@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from openra_env.bots.goal_bot.intel import Intel
 from openra_env.bots.goal_bot.items import (
-    AA_GUN, AIR_DEFENCE, BARRACKS, BASE_DEFENCE, CAMO_PILLBOX, CONSTRUCTION_YARD, FLAME_TOWER, ORE_REFINERY, PILLBOX, POWER_PLANT, RADAR_DOME, SAM_SITE, SERVICE_DEPOT, TECH_CENTER, TESLA_COIL, TURRET, WAR_FACTORY,
+    AA_GUN, AIR_DEFENCE, BARRACKS, BASE_DEFENCE, BEST_POWER_PLANT, CAMO_PILLBOX, CONSTRUCTION_YARD, FLAME_TOWER, ORE_REFINERY, PILLBOX, POWER_PLANT, RADAR_DOME, SAM_SITE, SERVICE_DEPOT, TECH_CENTER, TESLA_COIL, TURRET, WAR_FACTORY,
     Footprint, Refinery, Structure,
 )
 from openra_env.bots.goal_bot.map_view import NEIGHBOURS, MapView, OrePatch, distance
@@ -93,7 +93,7 @@ class BaseDesign:
         self.exits += [approach.cell for approach in self.approaches if approach.cell in reached]
         self.plots = [site for site in (self.refinery_site(ORE_REFINERY) for _ in range(REFINERY_PLOTS)) if site is not None]
         self.rules: dict[Structure, Callable[[Structure], tuple[int, int] | None]] = {
-            POWER_PLANT: self.behind_site, RADAR_DOME: self.behind_site, TECH_CENTER: self.behind_site, ORE_REFINERY: self.refinery_plot,
+            POWER_PLANT: self.behind_site, BEST_POWER_PLANT: self.behind_site, RADAR_DOME: self.behind_site, TECH_CENTER: self.behind_site, ORE_REFINERY: self.refinery_plot,
             BARRACKS: self.front_site, WAR_FACTORY: self.front_site, SERVICE_DEPOT: self.front_site, AA_GUN: self.core_site, AIR_DEFENCE: self.core_site, SAM_SITE: self.core_site,
             BASE_DEFENCE: self.approach_site, PILLBOX: self.approach_site, CAMO_PILLBOX: self.approach_site, TURRET: self.approach_site, FLAME_TOWER: self.approach_site, TESLA_COIL: self.approach_site,
         }

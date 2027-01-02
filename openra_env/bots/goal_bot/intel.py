@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 START_TYPES = ("mcv", "fact")
 INCOME_WINDOW_TICKS = 3 * TICKS_PER_MINUTE
 SIGHTING_WINDOW_TICKS = 3 * TICKS_PER_MINUTE
+HIT_MEMORY_TICKS = 150
 ENEMY = "enemy"
 
 
@@ -25,6 +26,8 @@ class Intel:
         self.enemy_units_seen_at: dict[int, int] = {}
         self.view: MapView | None = None
         self.earnings: deque[tuple[int, int]] = deque()
+        self.building_health: dict[int, float] = {}
+        self.hit_at: dict[int, int] = {}
 
     def survey(self, obs: OpenRAObservation):
         starts = [(unit.cell_x, unit.cell_y) for unit in obs.units if unit.type in START_TYPES] + [(building.cell_x, building.cell_y) for building in obs.buildings if building.type in START_TYPES]
@@ -51,6 +54,7 @@ class Intel:
             logger.info(f"{actor_id}: Enemy {building.type} gone owner={building.owner} at={(building.cell_x, building.cell_y)} tick={obs.tick}")
         self.enemy_buildings.update(seen)
         self.sight_enemy_units(obs)
+        self.track_hits(obs)
         self.earnings.append((obs.tick, obs.economy.earned))
         while len(self.earnings) > 1 and self.earnings[1][0] <= obs.tick - INCOME_WINDOW_TICKS:
             self.earnings.popleft()
@@ -68,6 +72,21 @@ class Intel:
             unit = self.enemy_units.pop(actor_id)
             last_seen = self.enemy_units_seen_at.pop(actor_id)
             logger.debug(f"{actor_id}: Enemy {unit.type} forgotten owner={unit.owner} last_seen={last_seen} tick={obs.tick}")
+
+    def track_hits(self, obs: OpenRAObservation):
+        was_attacked = bool(self.hit_at)
+        standing = {building.actor_id: building for building in obs.buildings}
+        for building in standing.values():
+            if building.hp_percent < self.building_health.get(building.actor_id, building.hp_percent):
+                self.hit_at[building.actor_id] = obs.tick
+        self.hit_at = {actor_id: tick for actor_id, tick in self.hit_at.items() if actor_id in standing and tick > obs.tick - HIT_MEMORY_TICKS}
+        self.building_health = {actor_id: building.hp_percent for actor_id, building in standing.items()}
+        if bool(self.hit_at) != was_attacked:
+            hit = [f"{standing[actor_id].type}@{(standing[actor_id].cell_x, standing[actor_id].cell_y)}" for actor_id in sorted(self.hit_at)]
+            logger.info(f"{'Base under attack buildings=' + str(hit) if self.hit_at else 'Base no longer under attack'} tick={obs.tick}")
+
+    def attacked_buildings(self, obs: OpenRAObservation) -> list[BuildingInfoModel]:
+        return [building for building in obs.buildings if building.actor_id in self.hit_at]
 
     def income_per_minute(self) -> int | None:
         (first_tick, first_earned), (last_tick, last_earned) = self.earnings[0], self.earnings[-1]

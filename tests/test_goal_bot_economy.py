@@ -3,7 +3,7 @@ from openra_env.bots.goal_bot.economy import Economy
 from openra_env.bots.goal_bot.goal_bot import GoalBot
 from openra_env.bots.goal_bot.headroom import Power, Storage
 from openra_env.bots.goal_bot.intel import INCOME_WINDOW_TICKS, Intel
-from openra_env.bots.goal_bot.items import BARRACKS, ORE_REFINERY, POWER_PLANT, RIFLEMAN, Structure
+from openra_env.bots.goal_bot.items import BARRACKS, BEST_POWER_PLANT, ORE_REFINERY, POWER_PLANT, RIFLEMAN, Structure
 from openra_env.bots.goal_bot.pacer import TICKS_PER_MINUTE
 from openra_env.bots.goal_bot.sites import Sites
 from openra_env.models import ActionType, CommandModel, EconomyInfo, OpenRAObservation, ProductionInfoModel
@@ -60,6 +60,19 @@ def test_storage_adds_a_silo_when_stored_ore_nears_capacity():
 
     assert bot.decide(stocked(1700, 2000)).commands == [build("silo")]
     assert bot.decide(stocked(1000, 2000).model_copy(update={"tick": 200})).commands == []
+
+
+def test_power_builds_the_advanced_power_plant_once_it_can():
+    # Requirement: the power goal builds the advanced power plant (twice the power) when the faction can, and the basic one until then.
+    bot = GoalBot()
+    bot.goals = [Power("power", 30, sites(BEST_POWER_PLANT))]
+    short = powered(100, 80)
+
+    assert bot.decide(short).commands == [build("powr")]
+    assert GoalBot().decide(short.model_copy(update={"available_production": ALLIED_BASE + ["apwr"]})).commands == []
+    advanced = GoalBot()
+    advanced.goals = [Power("power", 30, sites(BEST_POWER_PLANT))]
+    assert advanced.decide(short.model_copy(update={"available_production": ALLIED_BASE + ["apwr"]})).commands == [build("apwr")]
 
 
 def test_income_is_measured_per_minute_over_the_last_few_minutes_of_earnings():

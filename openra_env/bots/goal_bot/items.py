@@ -10,7 +10,7 @@ DEPLOY_LANE = "Deploy"
 EMPTY_CELL = "_"
 PASSABLE_CELL = "="
 COSTS = {
-    "fact": 2000, "powr": 300, "proc": 1400, "silo": 150, "tent": 500, "barr": 500, "weap": 2000, "fix": 1200, "dome": 1500, "atek": 1500, "stek": 1500,
+    "fact": 2000, "powr": 300, "apwr": 500, "proc": 1400, "silo": 150, "tent": 500, "barr": 500, "weap": 2000, "fix": 1200, "dome": 1500, "atek": 1500, "stek": 1500,
     "pbox": 600, "hbox": 750, "gun": 800, "ftur": 600, "tsla": 1200, "agun": 800, "sam": 700,
     "e1": 100, "e2": 150, "e3": 300, "e4": 300, "shok": 350, "harv": 1100, "1tnk": 700, "2tnk": 850, "3tnk": 1150, "4tnk": 2000, "arty": 850, "v2rl": 900, "ftrk": 600,
 }
@@ -113,6 +113,7 @@ class DeployedStructure(Structure):
 
 CONSTRUCTION_YARD = DeployedStructure("construction_yard", ("fact",), "mcv", "xxX xxx XxX ===", (-1, -1), 16)
 POWER_PLANT = Structure("power_plant", ("powr",), footprint="xx xx ==")
+BEST_POWER_PLANT = Structure("best_power_plant", ("apwr", "powr"), footprint="xxx Xxx ===")
 ORE_REFINERY = Refinery("ore_refinery", ("proc",), "_X_ xxx X== ===", (1, 2))
 BARRACKS = Structure("barracks", ("tent", "barr"), footprint="xx xx ==")
 WAR_FACTORY = Structure("war_factory", ("weap",), footprint="xxx xxx ===")
