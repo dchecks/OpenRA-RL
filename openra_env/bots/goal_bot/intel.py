@@ -3,12 +3,13 @@ from collections import deque
 
 from openra_env.bots.goal_bot.map_view import MapView, OrePatch, distance
 from openra_env.bots.goal_bot.pacer import TICKS_PER_MINUTE
-from openra_env.models import BuildingInfoModel, OpenRAObservation
+from openra_env.models import BuildingInfoModel, OpenRAObservation, UnitInfoModel
 
 logger = logging.getLogger(__name__)
 
 START_TYPES = ("mcv", "fact")
 INCOME_WINDOW_TICKS = 3 * TICKS_PER_MINUTE
+SIGHTING_WINDOW_TICKS = 3 * TICKS_PER_MINUTE
 ENEMY = "enemy"
 
 
@@ -20,6 +21,8 @@ class Intel:
         self.enemy_players: set[str] = set()
         self.enemy_buildings: dict[int, BuildingInfoModel] = {}
         self.enemy_bases: dict[str, tuple[int, int]] = {}
+        self.enemy_units: dict[int, UnitInfoModel] = {}
+        self.enemy_units_seen_at: dict[int, int] = {}
         self.view: MapView | None = None
         self.earnings: deque[tuple[int, int]] = deque()
 
@@ -47,9 +50,24 @@ class Intel:
             building = self.enemy_buildings.pop(actor_id)
             logger.info(f"{actor_id}: Enemy {building.type} gone owner={building.owner} at={(building.cell_x, building.cell_y)} tick={obs.tick}")
         self.enemy_buildings.update(seen)
+        self.sight_enemy_units(obs)
         self.earnings.append((obs.tick, obs.economy.earned))
         while len(self.earnings) > 1 and self.earnings[1][0] <= obs.tick - INCOME_WINDOW_TICKS:
             self.earnings.popleft()
+
+    def sight_enemy_units(self, obs: OpenRAObservation):
+        for unit in obs.visible_enemies:
+            if unit.owner not in self.enemy_players:
+                continue
+            if unit.actor_id not in self.enemy_units:
+                logger.debug(f"{unit.actor_id}: Enemy {unit.type} sighted owner={unit.owner} at={(unit.cell_x, unit.cell_y)} tick={obs.tick}")
+            self.enemy_units[unit.actor_id] = unit
+            self.enemy_units_seen_at[unit.actor_id] = obs.tick
+        stale = [actor_id for actor_id, tick in self.enemy_units_seen_at.items() if tick <= obs.tick - SIGHTING_WINDOW_TICKS]
+        for actor_id in stale:
+            unit = self.enemy_units.pop(actor_id)
+            last_seen = self.enemy_units_seen_at.pop(actor_id)
+            logger.debug(f"{actor_id}: Enemy {unit.type} forgotten owner={unit.owner} last_seen={last_seen} tick={obs.tick}")
 
     def income_per_minute(self) -> int | None:
         (first_tick, first_earned), (last_tick, last_earned) = self.earnings[0], self.earnings[-1]

@@ -23,6 +23,9 @@ class MilitaryGoal(Goal):
         self.squad = squad
         self.pacer = Pacer()
 
+    def observe(self, obs: OpenRAObservation):
+        self.squad.observe(obs, self.name)
+
     def squads(self) -> list[Squad]:
         return [self.squad]
 

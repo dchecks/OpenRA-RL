@@ -7,6 +7,9 @@ class Squad:
         self.composition = composition
         self.actor_ids: set[int] = set()
 
+    def observe(self, obs: OpenRAObservation, goal: str):
+        pass
+
     def size(self) -> int:
         return sum(self.composition.values())
 
